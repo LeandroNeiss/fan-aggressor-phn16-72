@@ -1,0 +1,108 @@
+using System;
+using System.Collections.Generic;
+
+namespace FanAggressor {
+    public static class Tests {
+        sealed class Fake : IHardware {
+            public List<string> Calls = new List<string>(); public bool FailWrite, FailAuto;
+            public Reading Read() { return R(60); }
+            public void Auto() { Calls.Add("auto"); if(FailAuto) throw new Exception("auto failed"); }
+            public void Max() { Calls.Add("max"); if(FailWrite) throw new Exception("write failed"); }
+            public void Manual(int c,int g) { Calls.Add("manual:"+c+":"+g); if(FailWrite) throw new Exception("write failed"); }
+            public void Dispose() {}
+        }
+        static Reading R(int c, int g = 50) { return new Reading { CpuTemp = c, GpuTemp = g, CpuRpm = 3000, GpuRpm = 2250, CpuMode = 1, GpuMode = 1 }; }
+        static void Check(bool value, string name) { if(!value) throw new Exception("FAILED: " + name); }
+        static void Throws(Action a, string name) { bool threw = false; try { a(); } catch { threw = true; } Check(threw, name); }
+        public static string Run() {
+            var report = new List<string>();
+            Action<string, Action> test = (name, action) => { action(); report.Add("PASS: " + name); };
+            test("WMI packets for auto / max / custom and independent fans", delegate {
+                Check(AcerHardware.ModePacket(1)==0x410009 && AcerHardware.ModePacket(2)==0x820009 && AcerHardware.ModePacket(3)==0xc30009,"modes");
+                Check(AcerHardware.SpeedPacket(1,60)==0x3c01 && AcerHardware.SpeedPacket(4,75)==0x4b04,"speeds");
+                Throws(()=>AcerHardware.SpeedPacket(1,0),"zero"); Throws(()=>AcerHardware.SpeedPacket(2,50),"fan"); Throws(()=>AcerHardware.ModePacket(4),"mode");
+            });
+            test("Curve interpolation, bounds and monotonicity", delegate {
+                var s=new Settings(); Check(Policy.Curve(20,s)==30 && Policy.Curve(60,s)==48 && Policy.Curve(100,s)==100,"curve");
+                for(int t=1;t<115;t++) Check(Policy.Curve(t,s)<=Policy.Curve(t+1,s),"monotonic");
+                s.Points[2]=31; Throws(s.Validate,"descending");
+            });
+            test("Edited temperatures change the curve for CPU and GPU", delegate {
+                var s = new Settings { Mode = Mode.Curve, Temperatures = new[] { 35, 45, 55, 65, 75 } };
+                var target = new Policy().Decide(s, R(60, 45));
+                Check(target.Cpu == 65 && target.Gpu == 40 && Policy.Curve(75, s) == 100, "edited curve");
+                var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+                var roundTrip = serializer.Deserialize<Settings>(serializer.Serialize(s));
+                Check(roundTrip.Temperatures[0] == 35 && roundTrip.Temperatures[4] == 75, "persist edited temperatures");
+                var legacy = serializer.Deserialize<Settings>("{\"Points\":[30,50,55,75,100]}");
+                legacy.Validate(); Check(legacy.Temperatures[4] == 85 && legacy.Points[1] == 50, "legacy defaults");
+                s.Temperatures[1] = s.Temperatures[0]; Throws(s.Validate, "duplicate");
+                s.Temperatures[1] = 45; s.Temperatures[4] = 86; Throws(s.Validate, "last too high");
+            });
+            test("Hybrid engage / hysteresis / release / new cycle", delegate {
+                var s=new Settings { Mode=Mode.Hybrid }; var p=new Policy();
+                Check(p.Decide(s,R(69)).Behavior==1,"before"); Check(p.Decide(s,R(70)).Behavior==3,"engage");
+                Check(p.Decide(s,R(67)).Behavior==3,"retain"); Check(p.Decide(s,R(65)).Behavior==1,"release"); Check(p.Decide(s,R(69)).Behavior==1,"remain auto");
+            });
+            test("Zero offsets keep hybrid automatic", delegate { var s=new Settings { Mode=Mode.Hybrid, CpuOffset=0, GpuOffset=0 }; Check(new Policy().Decide(s,R(80)).Behavior==1,"zero offsets"); });
+            test("High CPU or GPU overrides manual, retained until 85 C", delegate {
+                var s=new Settings { Mode=Mode.Manual, Cpu=30, Gpu=30 }; var p=new Policy();
+                Check(p.Decide(s,R(90)).Behavior==2,"90"); Check(p.Decide(s,R(86)).Behavior==2,"hysteresis"); Check(p.Decide(s,R(85)).Behavior==3,"85"); Check(p.Decide(s,R(50,91)).Behavior==2,"GPU");
+            });
+            test("Monitor and Acer auto preserve manufacturer policy at high temperature", delegate {
+                Check(new Policy().Decide(new Settings(),R(99)).Behavior==0,"monitor"); Check(new Policy().Decide(new Settings { Mode=Mode.Auto },R(99)).Behavior==1,"auto");
+            });
+            test("Missing or out-of-range sensors and invalid thresholds rejected", delegate {
+                Throws(()=>AcerHardware.Validate(R(0)),"missing"); Throws(()=>AcerHardware.Validate(R(116)),"invalid"); var s=new Settings { Engage=65, Release=65 }; Throws(s.Validate,"threshold");
+            });
+            test("Monitor startup performs no writes; close restores only when owned", delegate {
+                var f=new Fake(); var c=new Controller(f); c.Step(new Settings(),R(60)); c.Restore(); Check(f.Calls.Count==0,"passive");
+                c.Step(new Settings { Mode=Mode.Manual },R(60)); c.Restore(); Check(f.Calls.Count==2 && f.Calls[1]=="auto" && !c.Owned,"restore");
+            });
+            test("Write failure attempts auto restoration and surfaces error", delegate {
+                var f=new Fake { FailWrite=true }; var c=new Controller(f); Throws(()=>c.Step(new Settings { Mode=Mode.Max },R(60)),"failure");
+                Check(f.Calls.Count==2 && f.Calls[1]=="auto" && !c.Owned,"rollback");
+            });
+            test("Failed restoration retains ownership for watchdog retry", delegate {
+                var f=new Fake { FailWrite=true, FailAuto=true }; var c=new Controller(f); Throws(()=>c.Step(new Settings { Mode=Mode.Max },R(60)),"failure"); Check(c.Owned,"keep owner"); f.FailAuto=false; c.Restore(); Check(!c.Owned,"retry");
+            });
+            test("Watchdog gate prevents hardware writes after lease expiration", delegate {
+                var f=new Fake(); var c=new Controller(f); c.BeforeWrite=()=>{ throw new Exception("expired"); }; Throws(()=>c.Step(new Settings { Mode=Mode.Max },R(60)),"gate"); Check(f.Calls.Count==0,"no writes");
+            });
+            test("A single Acer mode change can be reapplied; repeated conflicts yield to automatic", delegate {
+                var f = new Fake();
+                var controller = new Controller(f);
+                var s = new Settings { Mode = Mode.Max };
+                controller.Step(s, R(60));
+                controller.Step(s, R(61));
+                Check(f.Calls.Count == 2 && f.Calls[1] == "max", "reapplied after transient adjustment");
+                try { controller.Step(s, R(62)); throw new Exception("expected conflict"); }
+                catch (FanModeConflict) { }
+                controller.Restore();
+                Check(!controller.Owned && f.Calls.Count == 2, "automatic already confirmed; no fighting with Acer");
+                controller.Step(new Settings(), R(63));
+                Check(f.Calls.Count == 2, "monitoring continues after conflict");
+            });
+            test("Dedicated GPU off (temperature 0) keeps fan control working", delegate {
+                AcerHardware.Validate(R(60, 0));
+                Throws(()=>AcerHardware.Validate(R(60, -1)), "negative GPU");
+                var s = new Settings { Mode = Mode.Curve };
+                var t = new Policy().Decide(s, R(75, 0));
+                Check(t.Behavior == 3 && t.Cpu == 75 && t.Gpu == 75, "curve: GPU fan follows CPU while GPU is off");
+                s.Mode = Mode.Manual; s.Cpu = 40; s.Gpu = 80;
+                t = new Policy().Decide(s, R(60, 0)); Check(t.Behavior == 3 && t.Cpu == 40 && t.Gpu == 80, "manual with GPU off");
+                s.Mode = Mode.Hybrid; var p = new Policy();
+                Check(p.Decide(s, R(69, 0)).Behavior == 1 && p.Decide(s, R(70, 0)).Behavior == 3, "hybrid with GPU off");
+                Check(new Policy().Decide(new Settings { Mode = Mode.Manual }, R(90, 0)).Behavior == 2, "CPU emergency with GPU off");
+                var f = new Fake(); var c = new Controller(f);
+                c.Step(new Settings { Mode = Mode.Manual, Cpu = 50, Gpu = 70 }, R(60, 0));
+                Check(f.Calls.Count == 1 && f.Calls[0] == "manual:50:70", "hardware write with GPU off");
+            });
+            test("Independent CPU/GPU requests and upper clamping", delegate {
+                var s=new Settings { Mode=Mode.Manual, Cpu=40, Gpu=80 }; var t=new Policy().Decide(s,R(65)); Check(t.Cpu==40 && t.Gpu==80,"independent");
+                s.Mode=Mode.Hybrid; s.CpuOffset=50; s.GpuOffset=50; t=new Policy().Decide(s,R(85,84)); Check(t.Cpu==100 && t.Gpu==100,"clamp");
+            });
+            return string.Join(Environment.NewLine, report) + Environment.NewLine + report.Count + " tests passed. No hardware writes.";
+        }
+    }
+}

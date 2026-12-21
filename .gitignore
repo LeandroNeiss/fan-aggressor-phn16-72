@@ -1,0 +1,11 @@
+# Binários gerados (publicados em Releases)
+*.exe
+*.pdb
+
+# Windows / editores
+Thumbs.db
+desktop.ini
+.vs/
+.vscode/
+bin/
+obj/

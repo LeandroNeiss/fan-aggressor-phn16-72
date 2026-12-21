@@ -1,0 +1,82 @@
+<p align="center"><img src="docs/icone.png" width="128" alt="Ícone do Fan Aggressor"></p>
+
+# Fan Aggressor para Windows — Acer Predator PHN16-72
+
+Controle das ventoinhas da CPU e da GPU do **Acer Predator Helios Neo 16 (PHN16-72)** no Windows 11, com curva por temperatura, modo manual, modo híbrido e histórico de temperaturas. Ele fala direto com o firmware Acer (WMI `AcerGamingFunction`), sem depender do PredatorSense.
+
+> ⚠️ Feito e testado **somente para o PHN16-72**. O programa se recusa a rodar em outros modelos. Use por sua conta e risco.
+
+![Aba Controle](docs/controle.png)
+
+## Recursos
+
+- **Monitoramento** da temperatura e da rotação da CPU e da GPU, lidas do firmware Acer.
+- **Modos de controle:**
+  - Somente monitorar (padrão ao abrir; não altera nada)
+  - Automático Acer
+  - Manual, com alvos separados para CPU e GPU (30–100%)
+  - Máximo
+  - Curva por temperatura (5 pontos editáveis, calculada separadamente para CPU e GPU)
+  - Híbrido: fica no automático até um limiar e depois aplica reforço sobre a curva
+- **Proteção térmica:** a partir de 90 °C em qualquer sensor, ventilação máxima até os dois caírem para 85 °C.
+- **Funciona com a GPU dedicada desligada** (Optimus/economia de energia). O cartão da GPU mostra "Desligada", e na Curva e no Híbrido a ventoinha da GPU segue a temperatura da CPU, porque os heatpipes são compartilhados.
+- **Aba Histórico:** gráfico de temperatura e rotação (10 min a 7 dias), faixa indicando o modo ativo e tabela comparando média e máxima por modo. Útil para ver se uma curva nova melhorou as temperaturas.
+- **Registro em CSV**, um arquivo por dia em `%LOCALAPPDATA%\FanAggressorWindows\historico` (abre direto no Excel; arquivos com mais de 30 dias são apagados).
+- **Segurança:** toda a comunicação WMI roda em um processo separado com prazo de resposta. Um processo vigia ("watchdog") devolve o controle ao automático da Acer se o programa travar ou fechar. Se o PredatorSense ou o firmware mudarem o modo repetidamente, o programa pausa o controle em vez de brigar com eles.
+- Minimiza para a bandeja do Windows.
+
+![Aba Histórico](docs/historico.png)
+
+## Como usar
+
+1. Baixe o `FanAggressor.exe` na página de [Releases](../../releases) ou compile (veja abaixo).
+2. Execute e confirme o pedido de administrador do Windows (necessário para acessar o WMI da Acer).
+3. O programa abre em **Somente monitorar**. Escolha um modo e clique em **Aplicar controle**.
+4. **Voltar ao automático** devolve o controle ao firmware. Ao fechar, ele também volta ao automático se estava controlando.
+
+Evite aplicar ajustes de ventoinha pelo PredatorSense enquanto o Fan Aggressor estiver controlando.
+
+Mais detalhes em [LEIA-ME.txt](LEIA-ME.txt).
+
+## Compilar
+
+Requer apenas o .NET Framework 4.x, que já vem no Windows 11. No PowerShell:
+
+```powershell
+cd fontes
+.\build.ps1
+```
+
+O executável é gerado em `fontes\FanAggressor.exe`. O ícone (`fontes/fan.ico`) é gerado por `ferramentas/gerar_icone.py` (Python + cairocffi + Pillow).
+
+### Opções de linha de comando
+
+| Opção | O que faz |
+|---|---|
+| `--demo` | Abre com dados simulados, sem acessar o hardware |
+| `--self-test arquivo.txt` | Roda os testes automáticos (sem escrever no hardware) |
+| `--diagnose arquivo.txt` | Grava uma leitura dos sensores |
+| `--hardware-test arquivo.txt` | Teste curto de máximo/manual e volta ao automático |
+
+## Estrutura
+
+```
+fontes/
+  Hardware.cs           Acesso ao WMI AcerGamingFunction (leitura e escrita)
+  HardwareTransport.cs  Processo separado para o WMI, com prazo de resposta
+  Control.cs            Configurações, política dos modos e controlador
+  Watchdog.cs           Processo vigia que devolve o controle à Acer
+  History.cs            Registro das leituras (memória + CSV diário)
+  HistoryView.cs        Aba Histórico: gráfico e comparação por modo
+  MainForm.cs           Interface (Windows Forms)
+  Program.cs            Ponto de entrada e opções de linha de comando
+  Tests.cs              Testes automáticos
+ferramentas/
+  gerar_icone.py        Gera fan.ico
+```
+
+## Créditos e licença
+
+Baseado no [Fan Aggressor](https://github.com/fredac100/fan-control) original de Fred AC. Protocolo de referência: driver [`acer-wmi`](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/acer-wmi.c) do Linux.
+
+Licença MIT. Veja [LICENSE](LICENSE).

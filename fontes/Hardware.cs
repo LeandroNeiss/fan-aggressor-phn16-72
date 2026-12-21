@@ -1,0 +1,106 @@
+using System;
+using System.Management;
+
+namespace FanAggressor {
+    public sealed class Reading {
+        // GpuTemp == 0 significa que a GPU dedicada está desligada (Optimus/economia de energia):
+        // o firmware não informa a temperatura dela, mas a ventoinha da GPU continua controlável.
+        public int CpuTemp, GpuTemp, CpuRpm, GpuRpm, CpuMode, GpuMode;
+        public bool GpuOff { get { return GpuTemp == 0; } }
+        public override string ToString() { return string.Format("CPU {0} C / {1} RPM; GPU {2} / {3} RPM; modos {4}/{5}", CpuTemp, CpuRpm, GpuOff ? "desligada" : GpuTemp + " C", GpuRpm, CpuMode, GpuMode); }
+    }
+    public interface IHardware : IDisposable {
+        Reading Read();
+        void Auto();
+        void Max();
+        void Manual(int cpu, int gpu);
+    }
+    // Independently implemented Windows WMI adapter. Protocol references in LEIA-ME.txt.
+    public sealed class AcerHardware : IHardware {
+        ManagementObject device;
+        bool sensorsChecked;
+        public AcerHardware(bool validateSensors = true) {
+            using (var search = new ManagementObjectSearcher("SELECT Manufacturer,Model FROM Win32_ComputerSystem")) {
+                bool supported = false;
+                using (var machines = search.Get()) foreach (ManagementObject m in machines) using(m) {
+                    supported = string.Equals(Convert.ToString(m["Manufacturer"]), "Acer", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(Convert.ToString(m["Model"]), "Predator PHN16-72", StringComparison.OrdinalIgnoreCase);
+                }
+                if (!supported) throw new InvalidOperationException("Esta versão aceita somente o Acer Predator PHN16-72.");
+            }
+            var scope = new ManagementScope(@"\\.\root\WMI", new ConnectionOptions { EnablePrivileges = true, Timeout = TimeSpan.FromSeconds(4) });
+            scope.Connect();
+            using (var search = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM AcerGamingFunction"), new EnumerationOptions { Timeout = TimeSpan.FromSeconds(4) }))
+            using (var devices = search.Get()) foreach (ManagementObject m in devices) { device = m; break; }
+            if (device == null) throw new InvalidOperationException("Interface AcerGamingFunction indisponível.");
+            if (validateSensors) try { CheckSensors(); } catch { Dispose(); throw; }
+        }
+        void CheckSensors() {
+            if (sensorsChecked) return;
+            ulong sensors = (Call("GetGamingSysInfo", 0) >> 24) & 0xffff;
+            // Sensores obrigatórios: temperatura da CPU (bit 0), RPM da CPU (bit 1) e RPM da GPU (bit 5).
+            // A temperatura da GPU (bit 9) é opcional: com a GPU dedicada desligada o firmware pode não anunciá-la.
+            const ulong required = (1UL << 0) | (1UL << 1) | (1UL << 5);
+            if ((sensors & required) != required) throw new InvalidOperationException("O firmware não anunciou todos os sensores necessários.");
+            sensorsChecked = true;
+        }
+        ulong Call(string method, ulong value) {
+            using (var args = device.GetMethodParameters(method)) {
+                if (method.StartsWith("Get")) args["gmInput"] = (uint)value;
+                else args["gmInput"] = value;
+                using (var output = device.InvokeMethod(method, args, new InvokeMethodOptions { Timeout = TimeSpan.FromSeconds(4) })) {
+                    if (output == null || output["gmOutput"] == null) throw new InvalidOperationException(method + ": resposta vazia.");
+                    ulong raw = Convert.ToUInt64(output["gmOutput"]);
+                    if ((raw & 255) != 0) throw new InvalidOperationException(method + ": firmware retornou " + (raw & 255));
+                    return raw;
+                }
+            }
+        }
+        int Sensor(int index) { return (int)((Call("GetGamingSysInfo", (ulong)((index << 8) | 1)) >> 8) & 65535); }
+        // Com a GPU dedicada desligada, o firmware devolve 0, um valor inválido ou um código de erro
+        // para a temperatura dela. Nesses casos a leitura é tratada como "GPU desligada" (0),
+        // em vez de derrubar a leitura inteira e interromper o controle das ventoinhas.
+        int GpuSensor() {
+            int value;
+            try { value = Sensor(10); }
+            catch (InvalidOperationException) { return 0; }
+            return value >= 1 && value <= 115 ? value : 0;
+        }
+        public Reading Read() {
+            CheckSensors();
+            ulong modes = Call("GetGamingFanBehavior", 9);
+            var r = new Reading { CpuTemp = Sensor(1), GpuTemp = GpuSensor(), CpuRpm = Sensor(2), GpuRpm = Sensor(6), CpuMode = (int)((modes >> 8) & 3), GpuMode = (int)((modes >> 14) & 3) };
+            Validate(r); return r;
+        }
+        public static void Validate(Reading r) {
+            if (r.CpuTemp < 1 || r.CpuTemp > 115 || r.GpuTemp < 0 || r.GpuTemp > 115 || r.CpuRpm < 0 || r.CpuRpm > 15000 || r.GpuRpm < 0 || r.GpuRpm > 15000 || r.CpuMode < 1 || r.CpuMode > 3 || r.GpuMode < 1 || r.GpuMode > 3)
+                throw new InvalidOperationException("Leitura ausente ou inválida. Controle interrompido.");
+        }
+        public static ulong ModePacket(int mode) {
+            if (mode < 1 || mode > 3) throw new ArgumentOutOfRangeException("mode");
+            return 9UL | ((ulong)mode << 16) | ((ulong)mode << 22);
+        }
+        public static ulong SpeedPacket(int fan, int speed) {
+            if ((fan != 1 && fan != 4) || speed < 30 || speed > 100) throw new ArgumentOutOfRangeException("speed");
+            return (uint)fan | ((ulong)(uint)speed << 8);
+        }
+        void Mode(int mode) {
+            Call("SetGamingFanBehavior", ModePacket(mode));
+            ulong actual = Call("GetGamingFanBehavior", 9);
+            if (((actual >> 8) & 3) != (ulong)mode || ((actual >> 14) & 3) != (ulong)mode)
+                throw new InvalidOperationException("O modo solicitado não foi confirmado pelo firmware. Verifique o PredatorSense.");
+        }
+        public void Auto() { Mode(1); }
+        public void Max() { Mode(2); }
+        public void Manual(int cpu, int gpu) {
+            ulong c = SpeedPacket(1, cpu), g = SpeedPacket(4, gpu);
+            // Program both targets before entering custom mode, to avoid stale low targets.
+            Call("SetGamingFanSpeed", c); Call("SetGamingFanSpeed", g);
+            ulong mode = Call("GetGamingFanBehavior", 9);
+            if (((mode >> 8) & 3) != 3 || ((mode >> 14) & 3) != 3) Mode(3);
+            if (((Call("GetGamingFanSpeed", 1) >> 8) & 255) != (ulong)cpu || ((Call("GetGamingFanSpeed", 4) >> 8) & 255) != (ulong)gpu)
+                throw new InvalidOperationException("A velocidade solicitada não foi confirmada pelo firmware.");
+        }
+        public void Dispose() { if (device != null) device.Dispose(); }
+    }
+}

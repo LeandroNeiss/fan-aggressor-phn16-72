@@ -1,0 +1,367 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace FanAggressor {
+    public sealed class MainForm : Form {
+        readonly bool demo;
+        readonly object sync = new object();
+        Settings requested = new Settings();
+        Reading reading;
+        string status = "Conectando aos sensores Acer...";
+        string notice;
+        readonly Stopwatch conflictQuiet = new Stopwatch();
+        readonly int initialConflictDelay;
+        int conflictDelay, nextConflictDelay;
+        bool connected, failed;
+        volatile bool stopping, suspended;
+        readonly ManualResetEvent wake = new ManualResetEvent(false);
+        Thread worker;
+        Controller controller;
+        IHardware hardware;
+        Guard guard;
+        ComboBox mode;
+        NumericUpDown cpu, gpu, cpuOffset, gpuOffset, engage, release;
+        readonly NumericUpDown[] curve = new NumericUpDown[5], temperatures = new NumericUpDown[5];
+        Label cpuRead, gpuRead, state;
+        Button apply;
+        readonly NotifyIcon trayIcon;
+        readonly ContextMenuStrip trayMenu;
+        System.Windows.Forms.Timer timer;
+        readonly Stopwatch readingAge = new Stopwatch();
+        readonly History history;
+        HistoryView historyView;
+        TableLayoutPanel controlPage;
+        Button controlTab, historyTab;
+        public static Icon AppIcon = LoadIcon();
+        static readonly Color Bg = Color.FromArgb(17, 23, 34), Card = Color.FromArgb(27, 36, 50), Ink = Color.FromArgb(230, 237, 245), Muted = Color.FromArgb(161, 177, 196), Accent = Color.FromArgb(77, 220, 185);
+        public MainForm(bool demo) : this(demo, null, 30000) {}
+        internal MainForm(bool demo, IHardware testHardware, int conflictDelayMs) {
+            this.demo = demo;
+            initialConflictDelay = nextConflictDelay = conflictDelayMs;
+            hardware = testHardware ?? (demo ? (IHardware)new DemoHardware() : new HardwareTransport());
+            Text = "Fan Aggressor • Windows" + (demo ? " • DEMONSTRAÇÃO" : "");
+            Font = new Font("Segoe UI", 10); BackColor = Bg; ForeColor = Ink;
+            if (AppIcon != null) Icon = AppIcon;
+            AutoScaleMode = AutoScaleMode.Dpi; ClientSize = new Size(885, 809); MinimumSize = new Size(900, 809); StartPosition = FormStartPosition.CenterScreen;
+            history = new History(demo || testHardware != null ? null : Path.Combine(Program.DataDir, "historico"));
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9, Padding = new Padding(24, 8, 24, 24), AutoScroll = true };
+            controlPage = root;
+            int[] heights = { 65, 95, 68, 104, 77, 144, 61, 53, 39 };
+            foreach (int h in heights) root.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
+            Controls.Add(root);
+            var title = new Panel { Dock = DockStyle.Fill };
+            title.Controls.Add(Label("FAN AGGRESSOR", 0, 0, 600, 34, 22, Ink));
+            title.Controls.Add(Label("Windows 11  /  Acer Predator PHN16-72" + (demo ? "  /  DADOS SIMULADOS" : ""), 1, 39, 760, 24, 10, Muted)); root.Controls.Add(title);
+            var hide = Button("Ocultar na bandeja", 644, 0, 166, 34);
+            hide.Name = "HideToTrayButton";
+            hide.Click += delegate { HideToTray(); };
+            title.Controls.Add(hide);
+            trayMenu = new ContextMenuStrip();
+            trayMenu.Items.Add("Abrir Fan Aggressor", null, delegate { RestoreFromTray(); });
+            trayMenu.Items.Add("Sair e devolver o controle à Acer", null, delegate { Close(); });
+            trayIcon = new NotifyIcon {
+                Icon = AppIcon ?? SystemIcons.Application,
+                Text = demo ? "Fan Aggressor (demonstração)" : "Fan Aggressor",
+                ContextMenuStrip = trayMenu
+            };
+            trayIcon.MouseDoubleClick += delegate(object sender, MouseEventArgs e) {
+                if (e.Button == MouseButtons.Left) RestoreFromTray();
+            };
+            var sensors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
+            sensors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); sensors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            cpuRead = SensorCard(sensors, "CPU"); gpuRead = SensorCard(sensors, "GPU"); root.Controls.Add(sensors);
+            var modes = new Panel { Dock = DockStyle.Fill };
+            modes.Controls.Add(Label("MODO DE CONTROLE", 0, 6, 300, 24, 9, Muted));
+            mode = new ComboBox { Left = 0, Top = 32, Width = 440, DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Card, ForeColor = Ink };
+            mode.Items.AddRange(new object[] { "Somente monitorar", "Automático Acer", "Híbrido com reforço", "Manual • CPU e GPU", "Máximo", "Curva por temperatura" }); mode.SelectedIndex = 0; modes.Controls.Add(mode);
+            apply = Button("Aplicar controle", 462, 25, 170, 38); apply.Enabled = demo; apply.Click += Apply; modes.Controls.Add(apply);
+            var auto = Button("Voltar ao automático", 645, 25, 164, 38); auto.Click += delegate { mode.SelectedIndex = 1; Apply(null, EventArgs.Empty); }; modes.Controls.Add(auto); root.Controls.Add(modes);
+            var manual = new Panel { Dock = DockStyle.Fill, BackColor = Card, Padding = new Padding(12) };
+            manual.Controls.Add(Label("VELOCIDADES E REFORÇO", 16, 10, 600, 24, 9, Muted));
+            cpu = Number(manual, "CPU manual (%)", 16, 45, 30, 100, 60);
+            gpu = Number(manual, "GPU manual (%)", 211, 45, 30, 100, 60);
+            cpuOffset = Number(manual, "Reforço CPU (+p.p.)", 406, 45, 0, 50, 15);
+            gpuOffset = Number(manual, "Reforço GPU (+p.p.)", 601, 45, 0, 50, 15); root.Controls.Add(manual);
+            var thresholds = new Panel { Dock = DockStyle.Fill };
+            engage = Number(thresholds, "Ativar híbrido (°C)", 16, 9, 43, 85, 70);
+            release = Number(thresholds, "Voltar ao auto (°C)", 211, 9, 40, 82, 65);
+            thresholds.Controls.Add(Label("Híbrido: usa uma estimativa inicial por RPM e\na curva abaixo; não lê a curva interna da Acer.", 406, 27, 390, 52, 9, Muted)); root.Controls.Add(thresholds);
+            var curves = new Panel { Dock = DockStyle.Fill, BackColor = Card };
+            curves.Controls.Add(Label("CURVA POR TEMPERATURA", 16, 8, 350, 24, 9, Muted));
+            curves.Controls.Add(Label("Escolha até 85 °C para atingir 100%.", 490, 8, 320, 24, 9, Muted));
+            curves.Controls.Add(Label("Temperatura (°C)", 16, 69, 120, 24, 9, Muted));
+            curves.Controls.Add(Label("Velocidade (%)", 16, 106, 120, 24, 9, Muted));
+            var defaults = new Settings();
+            for (int i = 0; i < temperatures.Length; i++) {
+                int x = 155 + i * 132;
+                curves.Controls.Add(Label("Ponto " + (i + 1), x, 41, 110, 22, 9, Muted));
+                temperatures[i] = Numeric(curves, x, 66, 108, 25, 85, defaults.Temperatures[i], "Temperatura do ponto " + (i + 1) + " em °C");
+                curve[i] = Numeric(curves, x, 103, 108, 30, 100, defaults.Points[i], "Velocidade do ponto " + (i + 1) + " em %");
+            }
+            curve[4].ReadOnly = true;
+            curve[4].Minimum = curve[4].Maximum = 100;
+            root.Controls.Add(curves);
+            var actions = new Panel { Dock = DockStyle.Fill };
+            var save = Button("Salvar ajustes", 0, 12, 155, 36); save.Click += Save; actions.Controls.Add(save);
+            var max = Button("Ventilação máxima", 168, 12, 175, 36); max.Click += delegate { mode.SelectedIndex = 4; Apply(null, EventArgs.Empty); }; actions.Controls.Add(max);
+            actions.Controls.Add(Label("A partir de 90 °C: máximo no modo manual, híbrido ou curva.\nAo fechar: retorna ao automático se assumiu o controle.", 363, 9, 455, 48, 9, Muted)); root.Controls.Add(actions);
+            state = new Label { Dock = DockStyle.Fill, ForeColor = Accent, Text = status, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12), BackColor = Card }; root.Controls.Add(state);
+            root.Controls.Add(new Label { Dock = DockStyle.Fill, Text = "Evite aplicar ajustes no PredatorSense ao mesmo tempo. Os ajustes só entram ao clicar em Aplicar.", ForeColor = Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleLeft });
+            BuildTabs();
+            history.LoadAsync(delegate { try { if (IsHandleCreated) BeginInvoke(new Action(delegate { historyView.RefreshNow(); })); } catch (InvalidOperationException) {} });
+            if (!demo) LoadSettings();
+            mode.SelectedIndexChanged += delegate { RefreshEnabled(); }; RefreshEnabled();
+            timer = new System.Windows.Forms.Timer { Interval = 500 }; timer.Tick += RefreshDisplay; timer.Start();
+            FormClosing += ClosingForm;
+            SystemEvents.PowerModeChanged += PowerChanged; SystemEvents.SessionEnding += SessionEnding;
+            worker = new Thread(Work) { IsBackground = true, Name = "Acer fan monitor" }; worker.Start();
+        }
+        static Icon LoadIcon() {
+            try {
+                using (var stream = typeof(MainForm).Assembly.GetManifestResourceStream("FanAggressor.fan.ico"))
+                    return stream == null ? null : new Icon(stream);
+            } catch { return null; }
+        }
+        void BuildTabs() {
+            historyView = new HistoryView(history) { Dock = DockStyle.Fill, Visible = false };
+            var bar = new Panel { Dock = DockStyle.Top, Height = 50, BackColor = Bg };
+            controlTab = TabButton("Controle", 24); historyTab = TabButton("Histórico", 162);
+            controlTab.Click += delegate { ShowTab(false); };
+            historyTab.Click += delegate { ShowTab(true); };
+            bar.Controls.Add(controlTab); bar.Controls.Add(historyTab);
+            bar.Paint += delegate(object sender, PaintEventArgs e) {
+                using (var line = new Pen(Color.FromArgb(42, 54, 70))) e.Graphics.DrawLine(line, 24, bar.Height - 1, bar.Width - 24, bar.Height - 1);
+                var active = historyView.Visible ? historyTab : controlTab;
+                using (var accent = new SolidBrush(Accent)) e.Graphics.FillRectangle(accent, active.Left, bar.Height - 3, active.Width, 3);
+            };
+            Controls.Add(historyView); Controls.Add(bar);
+            controlPage.BringToFront(); historyView.BringToFront();
+            ShowTab(false);
+        }
+        Button TabButton(string text, int x) {
+            var b = new Button { Text = text, Left = x, Top = 10, Width = 130, Height = 36, FlatStyle = FlatStyle.Flat, BackColor = Bg, ForeColor = Muted, Cursor = Cursors.Hand, Font = new Font("Segoe UI", 10.5f) };
+            b.FlatAppearance.BorderSize = 0; b.FlatAppearance.MouseOverBackColor = Card; b.FlatAppearance.MouseDownBackColor = Card;
+            return b;
+        }
+        void ShowTab(bool showHistory) {
+            historyView.Visible = showHistory; controlPage.Visible = !showHistory;
+            controlTab.ForeColor = showHistory ? Muted : Ink; historyTab.ForeColor = showHistory ? Ink : Muted;
+            controlTab.Font = new Font("Segoe UI", 10.5f, showHistory ? FontStyle.Regular : FontStyle.Bold);
+            historyTab.Font = new Font("Segoe UI", 10.5f, showHistory ? FontStyle.Bold : FontStyle.Regular);
+            if (controlTab.Parent != null) controlTab.Parent.Invalidate();
+            if (showHistory) historyView.RefreshNow();
+        }
+        static Label Label(string text, int x, int y, int w, int h, float size, Color color) { return new Label { Text = text, Left = x, Top = y, Width = w, Height = h, ForeColor = color, Font = new Font("Segoe UI", size) }; }
+        static Button Button(string text, int x, int y, int w, int h) { var b = new Button { Text = text, Left = x, Top = y, Width = w, Height = h, BackColor = Color.FromArgb(40, 58, 72), ForeColor = Ink, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand }; b.FlatAppearance.BorderColor = Color.FromArgb(65, 88, 106); return b; }
+        static NumericUpDown Number(Panel p, string name, int x, int y, int min, int max, int value) {
+            p.Controls.Add(Label(name, x, y, 175, 24, 9, Muted));
+            return Numeric(p, x, y + 25, 130, min, max, value, name);
+        }
+        static NumericUpDown Numeric(Panel p, int x, int y, int width, int min, int max, int value, string name) {
+            var n = new NumericUpDown { Left = x, Top = y, Width = width, Minimum = min, Maximum = max, Value = value, BackColor = Bg, ForeColor = Ink, BorderStyle = BorderStyle.FixedSingle, AccessibleName = name }; p.Controls.Add(n); return n;
+        }
+        static Label SensorCard(TableLayoutPanel p, string name) {
+            var card = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 12, 10), BackColor = Card };
+            card.Controls.Add(Label(name + "  /  TEMPERATURA E ROTAÇÃO", 16, 10, 370, 23, 9, Muted));
+            var value = Label("— °C   /   — RPM", 16, 39, 370, 40, 22, Ink); card.Controls.Add(value); p.Controls.Add(card); return value;
+        }
+        Settings ReadSettings() {
+            var s = new Settings { Mode = (Mode)mode.SelectedIndex, Cpu = (int)cpu.Value, Gpu = (int)gpu.Value, CpuOffset = (int)cpuOffset.Value, GpuOffset = (int)gpuOffset.Value, Engage = (int)engage.Value, Release = (int)release.Value };
+            for (int i = 0; i < temperatures.Length; i++) { s.Temperatures[i] = (int)temperatures[i].Value; s.Points[i] = (int)curve[i].Value; }
+            s.Validate(); return s;
+        }
+        void RefreshEnabled() {
+            cpu.Enabled = gpu.Enabled = mode.SelectedIndex == 3;
+            cpuOffset.Enabled = gpuOffset.Enabled = engage.Enabled = release.Enabled = mode.SelectedIndex == 2;
+            bool usesCurve = mode.SelectedIndex == 2 || mode.SelectedIndex == 5;
+            for (int i = 0; i < temperatures.Length; i++) temperatures[i].Enabled = usesCurve;
+            for (int i = 0; i < curve.Length - 1; i++) curve[i].Enabled = usesCurve;
+        }
+        void Apply(object sender, EventArgs e) {
+            try {
+                Settings s;
+                // Emergency/auto actions must remain available even if the editable curve is invalid.
+                if (mode.SelectedIndex == 0 || mode.SelectedIndex == 1 || mode.SelectedIndex == 4) s = new Settings { Mode = (Mode)mode.SelectedIndex };
+                else s = ReadSettings();
+                lock (sync) {
+                    if (!connected || failed || suspended || readingAge.ElapsedMilliseconds > 6000) throw new InvalidOperationException("Aguarde a conexão com os sensores. " + status);
+                    requested = s;
+                    notice = null;
+                    nextConflictDelay = initialConflictDelay;
+                    status = "Aplicando...";
+                }
+                wake.Set();
+            } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Fan Aggressor", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        }
+        void Save(object sender, EventArgs e) {
+            try { var s = ReadSettings(); if (demo) { MessageBox.Show(this, "Ajustes válidos na demonstração.", "Fan Aggressor"); return; } s.Mode = Mode.Monitor; Directory.CreateDirectory(Program.DataDir); File.WriteAllText(Path.Combine(Program.DataDir, "settings.json"), new JavaScriptSerializer().Serialize(s)); MessageBox.Show(this, "Ajustes salvos. O aplicativo sempre abre somente em monitoramento.", "Fan Aggressor"); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Não foi possível salvar"); }
+        }
+        void LoadSettings() {
+            try {
+                string path = Path.Combine(Program.DataDir, "settings.json"); if (!File.Exists(path)) return;
+                var s = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(path)); s.Validate();
+                cpu.Value = s.Cpu; gpu.Value = s.Gpu; cpuOffset.Value = s.CpuOffset; gpuOffset.Value = s.GpuOffset; engage.Value = s.Engage; release.Value = s.Release;
+                for (int i = 0; i < temperatures.Length; i++) { temperatures[i].Value = s.Temperatures[i]; curve[i].Value = s.Points[i]; }
+            } catch (Exception e) { Program.Log("Configuração ignorada: " + e.Message); }
+        }
+        void Work() {
+            controller = new Controller(hardware);
+            if (!demo) {
+                controller.BeforeWrite = delegate { EnsureGuard(); guard.Pulse(); guard.Acquire(); };
+                controller.Released = delegate { if (guard != null) guard.Release(); };
+            }
+            int samplesToResume = 0;
+            bool needsRestore = false;
+            try {
+                while (!stopping) {
+                    wake.Reset();
+                    if ((needsRestore || suspended) && !TryRestoreAutomatic()) {
+                        SetUnavailable("Tentando devolver o controle à Acer. Modo automático ainda não confirmado.");
+                    } else if (!suspended) {
+                        needsRestore = false;
+                        try {
+                            if (controller.Owned && guard != null && !guard.Healthy) throw new InvalidOperationException("O processo de segurança perdeu a conexão.");
+                            var r = hardware.Read();
+                            if (guard != null) guard.Pulse();
+                            Settings s;
+                            string pausedForConflict;
+                            lock (sync) {
+                                s = requested.Copy();
+                                if (notice != null) {
+                                    if (r.CpuMode != 1 || r.GpuMode != 1) conflictQuiet.Restart();
+                                    if (conflictQuiet.ElapsedMilliseconds >= conflictDelay) notice = null;
+                                }
+                                pausedForConflict = notice;
+                            }
+                            if (stopping || suspended) continue;
+                            string message;
+                            if (pausedForConflict != null) {
+                                message = pausedForConflict;
+                            } else if (samplesToResume > 0 && --samplesToResume > 0) {
+                                message = "Leituras voltaram. Confirmando os sensores antes de retomar o controle...";
+                            } else {
+                                try { message = controller.Step(s, r); }
+                                catch (FanModeConflict e) {
+                                    Program.Log(e.Message);
+                                    lock (sync) {
+                                        notice = e.Message;
+                                        conflictDelay = nextConflictDelay;
+                                        nextConflictDelay = Math.Min(300000, nextConflictDelay * 2);
+                                        conflictQuiet.Restart();
+                                    }
+                                    controller.Restore();
+                                    message = e.Message;
+                                }
+                            }
+                            history.Add(r, pausedForConflict != null ? Mode.Auto : s.Mode);
+                            lock (sync) {
+                                reading = r; readingAge.Restart();
+                                status = (demo ? "DEMONSTRAÇÃO • " : "") + (notice ?? message);
+                                connected = true; failed = false;
+                            }
+                        } catch (Exception e) {
+                            Program.Log("Falha no ciclo de ventilação: " + e.Message);
+                            SetUnavailable("Falha ao consultar ou controlar as ventoinhas. Reconectando...");
+                            samplesToResume = 3;
+                            lock (sync) { if (notice != null) conflictQuiet.Restart(); }
+                            needsRestore = !TryRestoreAutomatic();
+                            if (needsRestore) SetUnavailable("Tentando devolver o controle à Acer. Modo automático ainda não confirmado.");
+                        }
+                    }
+                    wake.WaitOne(needsRestore || suspended ? 1000 : 2000);
+                }
+            } finally {
+                TryRestoreAutomatic();
+                try { hardware.Dispose(); } catch (Exception e) { Program.Log("Encerrando comunicação Acer: " + e.Message); }
+                if (guard != null) guard.Dispose();
+                history.Dispose();
+            }
+        }
+        void SetUnavailable(string message) {
+            lock (sync) { status = message; failed = true; connected = false; }
+        }
+        void EnsureGuard() {
+            if (guard != null && guard.Healthy) return;
+            if (guard != null) {
+                if (!guard.Finished) throw new InvalidOperationException("A recuperação anterior ainda está em andamento.");
+                guard.Dispose(); guard = null;
+            }
+            guard = new Guard();
+        }
+        bool TryRestoreAutomatic() {
+            if (!controller.Owned) { controller.Restore(); return true; }
+            if (guard != null && guard.Restored) { controller.ConfirmAutomatic(); return true; }
+            if (guard != null && !guard.Healthy && !guard.Finished) return false;
+            try { controller.Restore(); return true; }
+            catch (Exception ex) {
+                Program.Log("Falha ao restaurar modo automático: " + ex.Message);
+                if (guard != null && !guard.Finished) guard.RequestRecovery();
+                return false;
+            }
+        }
+        void RefreshDisplay(object sender, EventArgs e) {
+            lock (sync) {
+                if (reading != null) {
+                    bool stale = readingAge.ElapsedMilliseconds > 6000 || failed || suspended;
+                    cpuRead.Text = stale ? "Leitura indisponível" : reading.CpuTemp + " °C  /  " + reading.CpuRpm + " RPM";
+                    gpuRead.Text = stale ? "Leitura indisponível" : (reading.GpuOff ? "Desligada" : reading.GpuTemp + " °C") + "  /  " + reading.GpuRpm + " RPM";
+                    cpuRead.ForeColor = !stale && reading.CpuTemp >= 90 ? Color.Orange : Ink;
+                }
+                state.Text = status; state.ForeColor = failed || notice != null ? Color.Salmon : Accent;
+                apply.Enabled = connected && !failed && !suspended && readingAge.ElapsedMilliseconds <= 6000;
+            }
+        }
+        void SuspendControl() {
+            lock (sync) { suspended = true; requested = new Settings(); notice = null; status = "Controle pausado. O aplicativo voltará a apenas monitorar."; }
+            wake.Set();
+        }
+        void PowerChanged(object sender, PowerModeChangedEventArgs e) {
+            if (e.Mode == PowerModes.Suspend) try { SuspendControl(); } catch (Exception ex) { Program.Log("Suspensão: " + ex.Message); }
+            else if (e.Mode == PowerModes.Resume) { suspended = false; wake.Set(); }
+        }
+        void SessionEnding(object sender, SessionEndingEventArgs e) { try { SuspendControl(); } catch (Exception ex) { Program.Log("Sessão: " + ex.Message); } }
+        void HideToTray() {
+            trayIcon.Visible = true;
+            Hide();
+            ShowInTaskbar = false;
+        }
+        void RestoreFromTray() {
+            ShowInTaskbar = true;
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            trayIcon.Visible = false;
+        }
+        void ClosingForm(object sender, FormClosingEventArgs e) {
+            timer.Stop(); stopping = true; wake.Set();
+            SystemEvents.PowerModeChanged -= PowerChanged; SystemEvents.SessionEnding -= SessionEnding;
+            if (worker != null) worker.Join(5000);
+        }
+        protected override void OnFormClosed(FormClosedEventArgs e) {
+            trayIcon.Dispose();
+            trayMenu.Dispose();
+            base.OnFormClosed(e);
+        }
+    }
+    public sealed class DemoHardware : IHardware {
+        int mode = 1;
+        readonly DateTime started = DateTime.Now;
+        // Dados simulados variando no tempo; a GPU "desliga" por um trecho a cada 4 minutos.
+        public Reading Read() {
+            double t = (DateTime.Now - started).TotalSeconds;
+            int cpu = (int)Math.Round(62 + 10 * Math.Sin(t / 40) + 4 * Math.Sin(t / 7));
+            bool gpuOff = (t % 240) > 170;
+            int gpu = gpuOff ? 0 : (int)Math.Round(55 + 8 * Math.Sin(t / 55 + 1));
+            int boost = mode == 2 ? 2600 : 0;
+            return new Reading { CpuTemp = cpu, GpuTemp = gpu, CpuRpm = 2600 + (cpu - 50) * 60 + boost, GpuRpm = (gpuOff ? 2200 : 2400 + (gpu - 45) * 50) + boost, CpuMode = mode, GpuMode = mode };
+        }
+        public void Auto() { mode = 1; } public void Max() { mode = 2; } public void Manual(int c, int g) { mode = 3; } public void Dispose() {}
+    }
+}

@@ -1,0 +1,65 @@
+FAN AGGRESSOR PARA WINDOWS
+Acer Predator Helios Neo 16 (PHN16-72) • Windows 11 x64
+
+Abra FanAggressor.exe e confirme a solicitação de administrador do Windows.
+O programa começa em Somente monitorar. As temperaturas e rotações são lidas
+do firmware Acer. Ele é portátil e usa o .NET Framework já incluído no Windows 11.
+
+Para configurar a curva
+1. Selecione Curva por temperatura.
+2. Em cada coluna, preencha a temperatura em °C e a velocidade em %. As
+   temperaturas devem subir de um ponto para o próximo, entre 25 e 85 °C.
+   A velocidade só pode subir ou ficar igual. O último ponto chega a 100%.
+3. Clique em Aplicar controle. A mesma curva é calculada separadamente para
+   CPU e GPU, usando a temperatura de cada componente. Salvar ajustes guarda
+   os pontos para a próxima abertura, que começa em monitoramento.
+
+GPU dedicada desligada (economia de energia / Optimus)
+Quando a NVIDIA está desligada, o firmware não informa a temperatura dela. O
+cartão da GPU mostra "Desligada" com a rotação da ventoinha, e o controle
+continua funcionando. Na Curva e no Híbrido, a ventoinha da GPU passa a seguir
+a temperatura da CPU (os heatpipes são compartilhados) até a GPU voltar a ligar.
+
+Aba Histórico
+Cada leitura (a cada ~2 s) fica registrada enquanto o programa estiver aberto,
+inclusive minimizado na bandeja. A aba Histórico mostra o gráfico de temperatura
+e rotação da CPU e da GPU nos últimos 10 min, 1 h, 6 h, 24 h ou 7 dias. Passe o
+mouse sobre o gráfico para ver os valores de um instante. A faixa colorida embaixo
+mostra qual modo estava ativo, e a tabela compara média e máxima por modo no
+período, útil para ver se uma curva nova melhorou as temperaturas. Compare
+períodos com o mesmo tipo de uso (ex.: o mesmo jogo).
+Os registros ficam em %LOCALAPPDATA%\FanAggressorWindows\historico, um arquivo
+CSV por dia (abre direto no Excel). Arquivos com mais de 30 dias são apagados.
+
+O modo Manual aceita alvos separados de CPU e GPU (30 a 100%). O Híbrido
+fica em automático até o limiar e calcula um reforço em pontos percentuais
+sobre uma estimativa inicial por RPM e a curva configurada. O percentual é
+um alvo do firmware e a rotação efetiva pode variar.
+
+Nos modos Manual, Curva e Híbrido, a partir de 90 °C em qualquer sensor,
+o programa pede ventilação máxima até os dois sensores ficarem em 85 °C ou
+menos. Use Voltar ao automático para entregar o controle ao firmware Acer.
+Evite aplicar configurações pelo PredatorSense enquanto este programa estiver
+controlando as ventoinhas. A adaptação cobre ventilação e monitoramento térmico.
+
+Para continuar com a janela oculta, clique em Ocultar na bandeja. O ícone
+fica na área de notificação, perto do relógio (veja a seta ^ se necessário).
+Dê dois cliques para reabrir. Para fechar, clique no X da janela ou use a opção
+Sair no menu do ícone. Ao sair, o programa volta ao automático se estiver
+controlando as ventoinhas.
+
+Se uma leitura falhar ou exceder o prazo, o aplicativo tenta voltar ao
+automático e se reconecta aos sensores. Após três leituras válidas seguidas,
+ele retoma o modo selecionado. Se o firmware ou outro programa mudar o modo
+repetidamente, a leitura continua e o Fan Aggressor pausa o controle até o
+modo automático ficar estável. Se o conflito persistir, use só um aplicativo
+para controlar as ventoinhas.
+
+Para verificar o código, acesse a pasta fontes. Rode build.ps1 no PowerShell
+para recompilar com o compilador do .NET Framework 4.x x64 do Windows.
+
+Fan Aggressor 1.2.0 original (Fred AC, MIT)
+https://github.com/fredac100/fan-control
+
+Referência para o protocolo Acer Gaming WMI
+https://github.com/torvalds/linux/blob/master/drivers/platform/x86/acer-wmi.c
