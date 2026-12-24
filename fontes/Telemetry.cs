@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace FanAggressor {
@@ -17,7 +18,7 @@ namespace FanAggressor {
     // para uma leitura lenta nunca atrasar o controle.
     //  - Clock da CPU: contador "% Processor Performance" × clock base (o mesmo cálculo do Gerenciador de Tarefas).
     //  - Potência da CPU: contadores "Energy Meter" do Windows (RAPL do pacote da CPU), sem driver extra.
-    //  - GPU NVIDIA: nvidia-smi, só enquanto a GPU estiver ligada, para não acordá-la à toa.
+    //  - GPU NVIDIA: NVML (nvml.dll do driver), só enquanto a GPU estiver ligada, para não acordá-la à toa.
     public sealed class Telemetry : IDisposable {
         readonly object sync = new object();
         readonly Func<bool> gpuOn;
@@ -28,8 +29,6 @@ namespace FanAggressor {
         PerformanceCounter cpuPerf, cpuPower;
         double baseMhz;
         bool cpuClockFailed, cpuPowerFailed, loggedCpu, loggedGpu;
-        string nvidiaSmi;
-        bool smiChecked, smiUsesInstant = true;
         DateTime nextGpu = DateTime.MinValue;
         int gpuFailures;
         readonly DateTime started = DateTime.Now;
@@ -75,7 +74,7 @@ namespace FanAggressor {
             if (gpuOn()) {
                 if (DateTime.Now >= nextGpu) { ReadGpu(s); nextGpu = DateTime.Now.AddSeconds(gpuFailures > 3 ? 60 : 4); }
                 else { s.GpuMhz = previous.GpuMhz; s.GpuWatts = previous.GpuWatts; }
-            } else nextGpu = DateTime.MinValue; // GPU desligada: não chama o nvidia-smi, que a acordaria
+            } else nextGpu = DateTime.MinValue; // GPU desligada: não consulta a NVML, que a acordaria
             return s;
         }
 
@@ -108,47 +107,50 @@ namespace FanAggressor {
             } catch (Exception e) { Program.Log("Potência da CPU indisponível: " + e.Message); cpuPower = null; cpuPowerFailed = true; }
         }
 
-        string FindNvidiaSmi() {
+        // ---- GPU NVIDIA pela NVML (nvml.dll, instalada com o driver) ----
+        // Chamada dentro do próprio processo, sem abrir o nvidia-smi. A biblioteca é iniciada e
+        // encerrada a cada leitura, para não manter a GPU acordada entre as consultas.
+        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibrary(string path);
+        [DllImport("nvml.dll")] static extern int nvmlInit_v2();
+        [DllImport("nvml.dll")] static extern int nvmlShutdown();
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetClockInfo(IntPtr device, int clockType, out uint mhz);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint milliwatts);
+        const int NvmlClockGraphics = 0;
+        bool nvmlChecked, nvmlAvailable;
+
+        bool LoadNvml() {
+            if (nvmlChecked) return nvmlAvailable;
+            nvmlChecked = true;
             string[] candidates = {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "nvidia-smi.exe"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVSMI\nvidia-smi.exe")
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "nvml.dll"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVSMI\nvml.dll")
             };
-            foreach (string c in candidates) if (File.Exists(c)) return c;
-            return null;
+            foreach (string c in candidates) if (File.Exists(c) && LoadLibrary(c) != IntPtr.Zero) { nvmlAvailable = true; break; }
+            if (!nvmlAvailable) Program.Log("Dados da GPU indisponíveis: nvml.dll (driver NVIDIA) não encontrada.");
+            return nvmlAvailable;
         }
 
         void ReadGpu(TelemetrySnapshot s) {
-            if (!smiChecked) { smiChecked = true; nvidiaSmi = FindNvidiaSmi(); if (nvidiaSmi == null) Program.Log("Dados da GPU indisponíveis: nvidia-smi não encontrado."); }
-            if (nvidiaSmi == null) return;
-            string fields = smiUsesInstant ? "clocks.gr,power.draw.instant,power.draw" : "clocks.gr,power.draw";
-            string output;
-            int code = Run(nvidiaSmi, "--query-gpu=" + fields + " --format=csv,noheader,nounits", 3000, out output);
-            if (code != 0 && smiUsesInstant) {
-                // Drivers mais antigos não conhecem power.draw.instant.
-                smiUsesInstant = false;
-                code = Run(nvidiaSmi, "--query-gpu=clocks.gr,power.draw --format=csv,noheader,nounits", 3000, out output);
-            }
-            if (code != 0 || string.IsNullOrEmpty(output)) { gpuFailures++; if (gpuFailures == 1) Program.Log("Dados da GPU indisponíveis: nvidia-smi retornou " + code + " " + (output ?? "")); return; }
-            string[] parts = output.Split('\n')[0].Split(',');
-            int mhz; double w;
-            if (int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out mhz) && mhz > 0) s.GpuMhz = mhz;
-            for (int i = 1; i < parts.Length; i++)
-                if (double.TryParse(parts[i].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out w) && w > 0) { s.GpuWatts = w; break; }
-            gpuFailures = 0;
-            if (!loggedGpu) { loggedGpu = true; Program.Log("Telemetria GPU (nvidia-smi " + fields + "): " + output.Trim()); }
-        }
-
-        static int Run(string exe, string args, int timeoutMs, out string output) {
-            output = null;
+            if (!LoadNvml()) return;
+            int code = -1;
             try {
-                using (var p = new Process { StartInfo = new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } }) {
-                    p.Start();
-                    var read = p.StandardOutput.ReadToEndAsync();
-                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch {} return -1; }
-                    output = read.Result;
-                    return p.ExitCode;
-                }
-            } catch (Exception e) { output = e.Message; return -2; }
+                code = nvmlInit_v2();
+                if (code != 0) { gpuFailures++; if (gpuFailures == 1) Program.Log("Dados da GPU indisponíveis: nvmlInit retornou " + code + "."); return; }
+                IntPtr device;
+                if (nvmlDeviceGetHandleByIndex_v2(0, out device) != 0) { gpuFailures++; return; }
+                uint mhz, mw;
+                if (nvmlDeviceGetClockInfo(device, NvmlClockGraphics, out mhz) == 0 && mhz > 0) s.GpuMhz = (int)mhz;
+                if (nvmlDeviceGetPowerUsage(device, out mw) == 0 && mw > 0) s.GpuWatts = mw / 1000.0;
+                gpuFailures = 0;
+                if (!loggedGpu) { loggedGpu = true; Program.Log("Telemetria GPU (NVML): " + s.GpuMhz + " MHz, " + s.GpuWatts.ToString("0.00", CultureInfo.InvariantCulture) + " W."); }
+            } catch (Exception e) {
+                gpuFailures++;
+                if (gpuFailures == 1) Program.Log("Dados da GPU indisponíveis: " + e.Message);
+                if (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException) nvmlAvailable = false;
+            } finally {
+                if (code == 0) try { nvmlShutdown(); } catch {}
+            }
         }
 
         public void Dispose() { stop.Set(); thread.Join(3000); try { if (cpuPerf != null) cpuPerf.Dispose(); if (cpuPower != null) cpuPower.Dispose(); } catch {} }

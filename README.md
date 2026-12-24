@@ -19,7 +19,7 @@ Controle das ventoinhas da CPU e da GPU e do perfil de energia do **Acer Predato
   - Curva por temperatura (5 pontos editáveis, calculada separadamente para CPU e GPU)
   - Híbrido: fica no automático até um limiar e depois aplica reforço sobre a curva
 - **Perfil de energia Acer** (Eco, Silencioso, Balanceado, Desempenho, Turbo), o mesmo do PredatorSense e do botão de modo do teclado, trocado direto pelo firmware (`SetGamingMiscSetting`, índice 0x0B). Os cinco ficam sempre disponíveis; o programa confirma a troca lendo o perfil de volta e avisa se o firmware recusar (na bateria a Acer costuma aceitar só Eco e Balanceado).
-- **Clock (MHz) e energia (W)** da CPU e da GPU nos cartões e no histórico. CPU: contador de desempenho do processador e o medidor de energia do Windows ("Energy Meter"), sem instalar driver. GPU NVIDIA: `nvidia-smi`, consultado só com a GPU ligada para não acordá-la.
+- **Clock (MHz) e energia (W)** da CPU e da GPU nos cartões e no histórico. CPU: contador de desempenho do processador e o medidor de energia do Windows ("Energy Meter"), sem instalar driver. GPU NVIDIA: biblioteca NVML (`nvml.dll`, vem com o driver), consultada só com a GPU ligada para não acordá-la.
 - **Retoma o último modo** aplicado ao abrir, e opção **Iniciar com o Windows** (abre na bandeja, sem pedir confirmação de administrador a cada logon).
 - **Proteção térmica:** a partir de 90 °C em qualquer sensor, ventilação máxima até os dois caírem para 85 °C.
 - **Funciona com a GPU dedicada desligada** (Optimus/economia de energia). O cartão da GPU mostra "Desligada", e na Curva e no Híbrido a ventoinha da GPU segue a temperatura da CPU, porque os heatpipes são compartilhados.
@@ -32,7 +32,7 @@ Controle das ventoinhas da CPU e da GPU e do perfil de energia do **Acer Predato
 
 ## Como usar
 
-1. Baixe o `FanAggressor.exe` na página de [Releases](../../releases) ou compile (veja abaixo).
+1. Baixe o **instalador** (`FanAggressor-x.y.z-Instalador.exe`) ou o `FanAggressor.exe` avulso na página de [Releases](../../releases), ou compile (veja abaixo). O instalador coloca o programa em *Arquivos de Programas*, cria atalho no menu Iniciar e aparece em *Aplicativos instalados* para desinstalar.
 2. Execute e confirme o pedido de administrador do Windows (necessário para acessar o WMI da Acer).
 3. O programa abre em **Somente monitorar**. Escolha um modo e clique em **Aplicar controle**.
 4. **Voltar ao automático** devolve o controle ao firmware.
@@ -51,7 +51,9 @@ cd fontes
 .\build.ps1
 ```
 
-O executável é gerado em `fontes\FanAggressor.exe`. O ícone (`fontes/fan.ico`) é gerado por `ferramentas/gerar_icone.py` (Python + cairocffi + Pillow).
+O executável é gerado em `fontes\FanAggressor.exe`. O ícone, o manifesto (pede administrador) e as informações de versão vêm de `fontes/app.res`, gerado a partir de `fontes/app.rc`. O instalador é gerado com o [NSIS](https://nsis.sourceforge.io/) a partir de `instalador/FanAggressor.nsi`.
+
+> **Antivírus:** por ser um executável novo, sem assinatura digital e com pouca gente usando, alguns antivírus (como o Kaspersky, por reputação na nuvem) podem marcá-lo como suspeito. É um falso positivo; o código está todo aqui. Se acontecer, envie o arquivo para análise (no Kaspersky: [OpenTip](https://opentip.kaspersky.com/)). O ícone (`fontes/fan.ico`) é gerado por `ferramentas/gerar_icone.py` (Python + cairocffi + Pillow).
 
 ### Opções de linha de comando
 

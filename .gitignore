@@ -9,3 +9,6 @@ desktop.ini
 .vscode/
 bin/
 obj/
+
+# Instalador gerado
+instalador/*.exe

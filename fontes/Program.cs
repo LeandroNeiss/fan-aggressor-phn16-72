@@ -21,9 +21,13 @@ namespace FanAggressor {
                     HardwareTransport.Run(false); return 0;
                 }
                 bool tray = args.Length > 0 && args[0] == "--tray";
-                if (!demo && !admin) {
-                    if (args.Length != 0 && !tray) throw new InvalidOperationException("Execute este diagnóstico como administrador.");
-                    Process.Start(new ProcessStartInfo(Application.ExecutablePath, tray ? "--tray" : "") { UseShellExecute = true, Verb = "runas" }); return 0;
+                // O manifesto do executável já pede administrador ao abrir (requireAdministrator);
+                // o programa não se reabre sozinho com "runas".
+                if (!demo && !admin) throw new InvalidOperationException("O Fan Aggressor precisa ser executado como administrador para acessar o firmware da Acer.");
+                // Usado pelo desinstalador: remove a tarefa de início automático, se existir.
+                if (args.Length > 0 && args[0] == "--remove-autostart") {
+                    try { Autostart.Disable(); Log("Início automático removido pelo desinstalador."); } catch (Exception e) { Log("Remover início automático: " + e.Message); }
+                    return 0;
                 }
                 if (args.Length > 1 && args[0] == "--diagnose") {
                     using (var hw = new HardwareTransport()) File.WriteAllText(args[1], hw.Read().ToString());
@@ -40,7 +44,7 @@ namespace FanAggressor {
             } catch (Exception e) {
                 Log(e.ToString());
                 if (args.Length > 1 && (args[0] == "--hardware-test" || args[0] == "--self-test" || args[0] == "--diagnose")) File.WriteAllText(args[1], "FALHA: " + e.ToString());
-                else if (args.Length == 0 || !args[0].StartsWith("--wmi-worker") && args[0] != "--guard") MessageBox.Show(e.Message, "Fan Aggressor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                else if (args.Length == 0 || !args[0].StartsWith("--wmi-worker") && args[0] != "--guard" && args[0] != "--remove-autostart") MessageBox.Show(e.Message, "Fan Aggressor", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
         }

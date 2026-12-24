@@ -20,6 +20,20 @@ cartão da GPU mostra "Desligada" com a rotação da ventoinha, e o controle
 continua funcionando. Na Curva e no Híbrido, a ventoinha da GPU passa a seguir
 a temperatura da CPU (os heatpipes são compartilhados) até a GPU voltar a ligar.
 
+Instalação
+O instalador (FanAggressor-x.y.z-Instalador.exe) coloca o programa em
+Arquivos de Programas\Fan Aggressor, cria atalho no menu Iniciar (e, se
+marcado, na área de trabalho) e registra em "Aplicativos instalados". Para
+desinstalar, use "Aplicativos instalados" no Windows; o desinstalador remove
+também a tarefa "Iniciar com o Windows" e pergunta se deve apagar as
+configurações e o histórico.
+
+Antivírus
+Por ser um programa novo e sem assinatura digital, alguns antivírus podem
+marcá-lo como suspeito por reputação (ex.: Kaspersky "UDS:..."). É um falso
+positivo; o código-fonte está no GitHub. Envie o arquivo para análise
+(Kaspersky: https://opentip.kaspersky.com/) para o antivírus liberá-lo.
+
 Último modo e início com o Windows
 Ao abrir, o Fan Aggressor retoma o último modo aplicado (Curva, Manual etc.)
 assim que os sensores respondem. A caixa "Iniciar com o Windows (na bandeja)"
@@ -30,7 +44,7 @@ uma vez pelo novo local para a tarefa ser atualizada.
 
 Clock e energia
 Os cartões mostram o clock (MHz) e a energia (W) da CPU e da GPU. A CPU usa
-contadores do próprio Windows; a GPU usa o nvidia-smi, que vem com o driver
+contadores do próprio Windows; a GPU usa a biblioteca NVML, que vem com o driver
 NVIDIA, e só é consultada com a GPU ligada (consultar acordaria a GPU). Se um
 valor não estiver disponível, aparece "—". O histórico grava esses valores
 nas colunas cpu_mhz, gpu_mhz, cpu_w e gpu_w do CSV.
