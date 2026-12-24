@@ -20,6 +20,12 @@ cartão da GPU mostra "Desligada" com a rotação da ventoinha, e o controle
 continua funcionando. Na Curva e no Híbrido, a ventoinha da GPU passa a seguir
 a temperatura da CPU (os heatpipes são compartilhados) até a GPU voltar a ligar.
 
+Fechar e bandeja
+O X da janela (ou Alt+F4) só oculta o Fan Aggressor na bandeja; o controle
+das ventoinhas continua. Para abrir de novo, clique duas vezes no ícone. Para
+fechar de verdade, clique com o botão direito no ícone da bandeja e escolha
+"Fechar Fan Aggressor": ele devolve o controle ao automático da Acer.
+
 Perfil de energia Acer
 A linha "Perfil de energia Acer" troca o mesmo modo do PredatorSense e do botão
 de modo do teclado: Eco, Silencioso, Balanceado, Desempenho e Turbo. O perfil

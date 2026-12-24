@@ -21,6 +21,7 @@ namespace FanAggressor {
         int conflictDelay, nextConflictDelay;
         bool connected, failed;
         volatile bool stopping, suspended;
+        bool exitRequested, trayHintShown;
         readonly ManualResetEvent wake = new ManualResetEvent(false);
         Thread worker;
         Controller controller;
@@ -73,7 +74,8 @@ namespace FanAggressor {
             title.Controls.Add(hide);
             trayMenu = new ContextMenuStrip();
             trayMenu.Items.Add("Abrir Fan Aggressor", null, delegate { RestoreFromTray(); });
-            trayMenu.Items.Add("Sair e devolver o controle à Acer", null, delegate { Close(); });
+            trayMenu.Items.Add(new ToolStripSeparator());
+            trayMenu.Items.Add("Fechar Fan Aggressor (devolve o controle à Acer)", null, delegate { ExitApplication(); });
             trayIcon = new NotifyIcon {
                 Icon = AppIcon ?? SystemIcons.Application,
                 Text = demo ? "Fan Aggressor (demonstração)" : "Fan Aggressor",
@@ -120,7 +122,7 @@ namespace FanAggressor {
             var actions = new Panel { Dock = DockStyle.Fill };
             var save = Button("Salvar ajustes", 0, 12, 155, 36); save.Click += Save; actions.Controls.Add(save);
             var max = Button("Ventilação máxima", 168, 12, 175, 36); max.Click += delegate { mode.SelectedIndex = 4; Apply(null, EventArgs.Empty); }; actions.Controls.Add(max);
-            actions.Controls.Add(Label("A partir de 90 °C: máximo no modo manual, híbrido ou curva.\nAo fechar: retorna ao automático se assumiu o controle.", 363, 9, 455, 48, 9, Muted)); root.Controls.Add(actions);
+            actions.Controls.Add(Label("A partir de 90 °C: máximo no modo manual, híbrido ou curva.\nO X oculta na bandeja. Para fechar: botão direito no ícone da bandeja.", 363, 9, 455, 48, 9, Muted)); root.Controls.Add(actions);
             state = new Label { Dock = DockStyle.Fill, ForeColor = Accent, Text = status, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12), BackColor = Card }; root.Controls.Add(state);
             root.Controls.Add(new Label { Dock = DockStyle.Fill, Text = "Evite aplicar ajustes no PredatorSense ao mesmo tempo. Os ajustes só entram ao clicar em Aplicar.", ForeColor = Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleLeft });
             BuildTabs();
@@ -441,7 +443,20 @@ namespace FanAggressor {
             Activate();
             trayIcon.Visible = false;
         }
+        // Fechar de verdade só pelo menu do ícone da bandeja. O X da janela (e Alt+F4) só oculta,
+        // para o controle das ventoinhas continuar. Desligar o Windows ou encerrar pelo
+        // Gerenciador de Tarefas continua fechando normalmente.
+        void ExitApplication() { exitRequested = true; Close(); }
         void ClosingForm(object sender, FormClosingEventArgs e) {
+            if (!exitRequested && e.CloseReason == CloseReason.UserClosing) {
+                e.Cancel = true;
+                HideToTray();
+                if (!trayHintShown) {
+                    trayHintShown = true;
+                    try { trayIcon.ShowBalloonTip(4000, "Fan Aggressor continua rodando", "Para fechar, clique com o botão direito no ícone da bandeja e escolha Fechar.", ToolTipIcon.Info); } catch {}
+                }
+                return;
+            }
             timer.Stop(); stopping = true; wake.Set();
             SystemEvents.PowerModeChanged -= PowerChanged; SystemEvents.SessionEnding -= SessionEnding;
             if (worker != null) worker.Join(5000);

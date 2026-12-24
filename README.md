@@ -33,7 +33,8 @@ Controle das ventoinhas da CPU e da GPU e do perfil de energia do **Acer Predato
 1. Baixe o `FanAggressor.exe` na página de [Releases](../../releases) ou compile (veja abaixo).
 2. Execute e confirme o pedido de administrador do Windows (necessário para acessar o WMI da Acer).
 3. O programa abre em **Somente monitorar**. Escolha um modo e clique em **Aplicar controle**.
-4. **Voltar ao automático** devolve o controle ao firmware. Ao fechar, ele também volta ao automático se estava controlando.
+4. **Voltar ao automático** devolve o controle ao firmware.
+5. O **X** da janela só oculta o programa na bandeja, e o controle continua. Para fechar de verdade, clique com o botão direito no ícone da bandeja e escolha **Fechar**. Ao fechar, ele volta ao automático se estava controlando.
 
 Evite aplicar ajustes de ventoinha pelo PredatorSense enquanto o Fan Aggressor estiver controlando.
 
