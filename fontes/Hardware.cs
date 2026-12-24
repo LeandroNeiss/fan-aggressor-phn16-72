@@ -135,11 +135,12 @@ namespace FanAggressor {
             int mask = (int)((Call("GetGamingMiscSetting", MiscSupportedProfiles) >> 8) & 255);
             return new ProfileInfo { Current = current, SupportedMask = mask };
         }
+        // Todos os perfis podem ser pedidos; quem decide é o firmware. Se ele recusar
+        // ou não confirmar, o perfil anterior continua valendo e o erro é mostrado.
         public void SetProfile(int value) {
             ulong packet = Profiles.SetPacket(value);
-            int mask = (int)((Call("GetGamingMiscSetting", MiscSupportedProfiles) >> 8) & 255);
-            if (!Profiles.Supported(mask, value)) throw new InvalidOperationException("O firmware não aceita o perfil " + Profiles.Name(value) + " agora (na bateria só alguns perfis ficam disponíveis).");
-            Call("SetGamingMiscSetting", packet);
+            try { Call("SetGamingMiscSetting", packet); }
+            catch (InvalidOperationException e) { throw new InvalidOperationException("O firmware recusou o perfil " + Profiles.Name(value) + " (" + e.Message + ")."); }
             int actual = (int)((Call("GetGamingMiscSetting", MiscPlatformProfile) >> 8) & 255);
             if (actual != value) throw new InvalidOperationException("O firmware não confirmou o perfil " + Profiles.Name(value) + " (ficou em " + Profiles.Name(actual) + ").");
         }

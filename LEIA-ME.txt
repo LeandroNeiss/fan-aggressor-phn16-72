@@ -23,9 +23,10 @@ a temperatura da CPU (os heatpipes são compartilhados) até a GPU voltar a liga
 Perfil de energia Acer
 A linha "Perfil de energia Acer" troca o mesmo modo do PredatorSense e do botão
 de modo do teclado: Eco, Silencioso, Balanceado, Desempenho e Turbo. O perfil
-fica gravado no firmware, sem precisar do PredatorSense aberto. Só aparecem
-habilitados os perfis que o firmware aceita no momento; na bateria a Acer
-libera menos perfis. No Turbo a Acer costuma pôr as ventoinhas no máximo; se
+fica gravado no firmware, sem precisar do PredatorSense aberto. Os cinco
+botões ficam sempre disponíveis: o programa pede a troca e confirma lendo o
+perfil de volta. Se o firmware recusar (na bateria a Acer costuma aceitar só
+Eco e Balanceado), aparece o aviso e o perfil anterior continua valendo. No Turbo a Acer costuma pôr as ventoinhas no máximo; se
 um modo de controle do Fan Aggressor estiver ativo, ele é reaplicado em seguida.
 Para menos calor, prefira Balanceado ou Silencioso; Turbo e Desempenho
 liberam mais potência e esquentam mais.

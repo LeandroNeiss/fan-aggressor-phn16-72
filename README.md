@@ -18,7 +18,7 @@ Controle das ventoinhas da CPU e da GPU e do perfil de energia do **Acer Predato
   - Máximo
   - Curva por temperatura (5 pontos editáveis, calculada separadamente para CPU e GPU)
   - Híbrido: fica no automático até um limiar e depois aplica reforço sobre a curva
-- **Perfil de energia Acer** (Eco, Silencioso, Balanceado, Desempenho, Turbo), o mesmo do PredatorSense e do botão de modo do teclado, trocado direto pelo firmware (`SetGamingMiscSetting`, índice 0x0B). O programa só oferece os perfis que o firmware aceita no momento (na bateria são menos) e confirma a troca lendo o perfil de volta.
+- **Perfil de energia Acer** (Eco, Silencioso, Balanceado, Desempenho, Turbo), o mesmo do PredatorSense e do botão de modo do teclado, trocado direto pelo firmware (`SetGamingMiscSetting`, índice 0x0B). Os cinco ficam sempre disponíveis; o programa confirma a troca lendo o perfil de volta e avisa se o firmware recusar (na bateria a Acer costuma aceitar só Eco e Balanceado).
 - **Proteção térmica:** a partir de 90 °C em qualquer sensor, ventilação máxima até os dois caírem para 85 °C.
 - **Funciona com a GPU dedicada desligada** (Optimus/economia de energia). O cartão da GPU mostra "Desligada", e na Curva e no Híbrido a ventoinha da GPU segue a temperatura da CPU, porque os heatpipes são compartilhados.
 - **Aba Histórico:** gráfico de temperatura e rotação (10 min a 7 dias), faixa indicando o modo ativo e tabela comparando média e máxima por modo. Útil para ver se uma curva nova melhorou as temperaturas.

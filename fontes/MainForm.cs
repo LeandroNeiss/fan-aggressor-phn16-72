@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -175,6 +176,8 @@ namespace FanAggressor {
                     Program.Log("Perfil de energia alterado para " + Profiles.Name(request) + ".");
                 }
                 var p = hardware.GetProfile();
+                if (profile == null || profile.SupportedMask != p.SupportedMask)
+                    Program.Log("Perfil de energia: atual " + Profiles.Name(p.Current) + "; firmware informa aceitos " + AcceptedNames(p.SupportedMask) + " (0x" + p.SupportedMask.ToString("X2") + ").");
                 lock (sync) {
                     profile = p; profileUnavailable = false; profileBusy = false;
                     if (request >= 0) { profileMessage = "Perfil " + Profiles.Name(p.Current) + " aplicado."; profileMessageAge.Restart(); }
@@ -183,7 +186,10 @@ namespace FanAggressor {
                 Program.Log("Perfil de energia: " + e.Message);
                 lock (sync) {
                     profileBusy = false;
-                    if (request >= 0) { profileMessage = e.Message; profileMessageAge.Restart(); profilePollCountdown = 1; }
+                    if (request >= 0) {
+                        profileMessage = e.Message + (OnBattery() ? " Na bateria a Acer costuma aceitar só Eco e Balanceado; ligue o carregador." : "");
+                        profileMessageAge.Restart(); profilePollCountdown = 1;
+                    }
                     else { profileUnavailable = true; profilePollCountdown = 30; }
                 }
             }
@@ -193,10 +199,9 @@ namespace FanAggressor {
             if (profileMessage != null && profileMessageAge.ElapsedMilliseconds > 10000) profileMessage = null;
             for (int i = 0; i < profileButtons.Length; i++) {
                 int value = Profiles.Order[i];
-                bool supported = profile != null && Profiles.Supported(profile.SupportedMask, value);
                 bool current = profile != null && profile.Current == value;
                 var b = profileButtons[i];
-                b.Enabled = online && !profileUnavailable && !profileBusy && (supported || current);
+                b.Enabled = online && !profileUnavailable && !profileBusy;
                 b.BackColor = current ? Accent : Color.FromArgb(40, 58, 72);
                 b.ForeColor = current ? Bg : Ink;
             }
@@ -207,6 +212,12 @@ namespace FanAggressor {
             else text = profileMessage ?? ("Atual: " + Profiles.Name(profile.Current) + (battery ? "  •  na bateria a Acer libera menos perfis" : ""));
             profileLabel.Text = text;
             profileLabel.ForeColor = profileMessage != null && profileMessage.StartsWith("O firmware") ? Color.Salmon : Muted;
+            tips.SetToolTip(profileLabel, profileMessage ?? "");
+        }
+        static string AcceptedNames(int mask) {
+            var names = new List<string>();
+            foreach (int v in Profiles.Order) if (Profiles.Supported(mask, v)) names.Add(Profiles.Name(v));
+            return names.Count == 0 ? "nenhum" : string.Join(", ", names.ToArray());
         }
         static bool OnBattery() {
             try { return SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline; } catch { return false; }
