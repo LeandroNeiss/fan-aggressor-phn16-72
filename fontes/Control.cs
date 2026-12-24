@@ -108,5 +108,9 @@ namespace FanAggressor {
             conflictWindow.Reset();
         }
         public void ConfirmAutomatic() { Owned = false; Released(); Restore(); }
+        // Chamado depois que o próprio Fan Aggressor troca o perfil de energia: o firmware pode mexer
+        // no modo das ventoinhas (ex.: Turbo), e isso não deve contar como conflito com o PredatorSense.
+        // Na próxima leitura o controle escolhido é reaplicado.
+        public void ExternalChangeExpected() { previous = null; conflictWindow.Reset(); }
     }
 }

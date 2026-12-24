@@ -38,6 +38,14 @@ namespace FanAggressor {
         HistoryView historyView;
         TableLayoutPanel controlPage;
         Button controlTab, historyTab;
+        readonly Button[] profileButtons = new Button[Profiles.Order.Length];
+        Label profileLabel;
+        readonly ToolTip tips = new ToolTip();
+        ProfileInfo profile;
+        bool profileUnavailable, profileBusy;
+        int profileRequest = -1, profilePollCountdown;
+        string profileMessage;
+        readonly Stopwatch profileMessageAge = new Stopwatch();
         public static Icon AppIcon = LoadIcon();
         static readonly Color Bg = Color.FromArgb(17, 23, 34), Card = Color.FromArgb(27, 36, 50), Ink = Color.FromArgb(230, 237, 245), Muted = Color.FromArgb(161, 177, 196), Accent = Color.FromArgb(77, 220, 185);
         public MainForm(bool demo) : this(demo, null, 30000) {}
@@ -48,11 +56,11 @@ namespace FanAggressor {
             Text = "Fan Aggressor • Windows" + (demo ? " • DEMONSTRAÇÃO" : "");
             Font = new Font("Segoe UI", 10); BackColor = Bg; ForeColor = Ink;
             if (AppIcon != null) Icon = AppIcon;
-            AutoScaleMode = AutoScaleMode.Dpi; ClientSize = new Size(885, 809); MinimumSize = new Size(900, 809); StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleMode = AutoScaleMode.Dpi; ClientSize = new Size(885, 883); MinimumSize = new Size(900, 640); StartPosition = FormStartPosition.CenterScreen;
             history = new History(demo || testHardware != null ? null : Path.Combine(Program.DataDir, "historico"));
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9, Padding = new Padding(24, 8, 24, 24), AutoScroll = true };
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 10, Padding = new Padding(24, 8, 24, 24), AutoScroll = true };
             controlPage = root;
-            int[] heights = { 65, 95, 68, 104, 77, 144, 61, 53, 39 };
+            int[] heights = { 65, 95, 74, 68, 104, 77, 144, 61, 53, 39 };
             foreach (int h in heights) root.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
             Controls.Add(root);
             var title = new Panel { Dock = DockStyle.Fill };
@@ -76,6 +84,7 @@ namespace FanAggressor {
             var sensors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
             sensors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); sensors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             cpuRead = SensorCard(sensors, "CPU"); gpuRead = SensorCard(sensors, "GPU"); root.Controls.Add(sensors);
+            root.Controls.Add(BuildProfileRow());
             var modes = new Panel { Dock = DockStyle.Fill };
             modes.Controls.Add(Label("MODO DE CONTROLE", 0, 6, 300, 24, 9, Muted));
             mode = new ComboBox { Left = 0, Top = 32, Width = 440, DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Card, ForeColor = Ink };
@@ -121,6 +130,86 @@ namespace FanAggressor {
             FormClosing += ClosingForm;
             SystemEvents.PowerModeChanged += PowerChanged; SystemEvents.SessionEnding += SessionEnding;
             worker = new Thread(Work) { IsBackground = true, Name = "Acer fan monitor" }; worker.Start();
+        }
+        Panel BuildProfileRow() {
+            var panel = new Panel { Dock = DockStyle.Fill };
+            panel.Controls.Add(Label("PERFIL DE ENERGIA ACER", 0, 6, 260, 22, 9, Muted));
+            profileLabel = Label("Lendo o perfil atual...", 262, 6, 548, 22, 9, Muted);
+            profileLabel.TextAlign = ContentAlignment.TopRight;
+            panel.Controls.Add(profileLabel);
+            string[] hints = {
+                "Eco: menor consumo e menos calor; desempenho reduzido.",
+                "Silencioso: ventoinhas mais baixas; limita a potência.",
+                "Balanceado: padrão para o dia a dia.",
+                "Desempenho: mais potência para CPU e GPU; esquenta mais.",
+                "Turbo: potência máxima; é o que mais esquenta. A Acer costuma colocar as ventoinhas no máximo."
+            };
+            for (int i = 0; i < Profiles.Order.Length; i++) {
+                int value = Profiles.Order[i];
+                var b = Button(Profiles.Name(value), i * 164, 32, 154, 36);
+                b.Enabled = false;
+                b.Click += delegate { RequestProfile(value); };
+                tips.SetToolTip(b, hints[i]);
+                profileButtons[i] = b; panel.Controls.Add(b);
+            }
+            return panel;
+        }
+        void RequestProfile(int value) {
+            lock (sync) {
+                if (profileBusy || profileUnavailable || (profile != null && profile.Current == value)) return;
+                profileRequest = value; profileBusy = true; profileMessage = null;
+            }
+            wake.Set();
+        }
+        // Roda na thread de monitoramento: aplica um pedido pendente e relê o perfil a cada ~10 s
+        // (ele também muda pelo botão de modo do teclado ou pelo PredatorSense).
+        void ProfileCycle() {
+            int request;
+            lock (sync) { request = profileRequest; profileRequest = -1; }
+            if (request < 0 && --profilePollCountdown > 0) return;
+            profilePollCountdown = 5;
+            try {
+                if (request >= 0) {
+                    hardware.SetProfile(request);
+                    controller.ExternalChangeExpected();
+                    Program.Log("Perfil de energia alterado para " + Profiles.Name(request) + ".");
+                }
+                var p = hardware.GetProfile();
+                lock (sync) {
+                    profile = p; profileUnavailable = false; profileBusy = false;
+                    if (request >= 0) { profileMessage = "Perfil " + Profiles.Name(p.Current) + " aplicado."; profileMessageAge.Restart(); }
+                }
+            } catch (Exception e) {
+                Program.Log("Perfil de energia: " + e.Message);
+                lock (sync) {
+                    profileBusy = false;
+                    if (request >= 0) { profileMessage = e.Message; profileMessageAge.Restart(); profilePollCountdown = 1; }
+                    else { profileUnavailable = true; profilePollCountdown = 30; }
+                }
+            }
+        }
+        void RefreshProfile(bool online) {
+            bool battery = OnBattery();
+            if (profileMessage != null && profileMessageAge.ElapsedMilliseconds > 10000) profileMessage = null;
+            for (int i = 0; i < profileButtons.Length; i++) {
+                int value = Profiles.Order[i];
+                bool supported = profile != null && Profiles.Supported(profile.SupportedMask, value);
+                bool current = profile != null && profile.Current == value;
+                var b = profileButtons[i];
+                b.Enabled = online && !profileUnavailable && !profileBusy && (supported || current);
+                b.BackColor = current ? Accent : Color.FromArgb(40, 58, 72);
+                b.ForeColor = current ? Bg : Ink;
+            }
+            string text;
+            if (profileUnavailable) text = "Não foi possível ler o perfil neste firmware. As ventoinhas seguem funcionando.";
+            else if (profileBusy) text = "Aplicando o perfil...";
+            else if (profile == null) text = "Lendo o perfil atual...";
+            else text = profileMessage ?? ("Atual: " + Profiles.Name(profile.Current) + (battery ? "  •  na bateria a Acer libera menos perfis" : ""));
+            profileLabel.Text = text;
+            profileLabel.ForeColor = profileMessage != null && profileMessage.StartsWith("O firmware") ? Color.Salmon : Muted;
+        }
+        static bool OnBattery() {
+            try { return SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline; } catch { return false; }
         }
         static Icon LoadIcon() {
             try {
@@ -266,6 +355,7 @@ namespace FanAggressor {
                                 status = (demo ? "DEMONSTRAÇÃO • " : "") + (notice ?? message);
                                 connected = true; failed = false;
                             }
+                            if (!stopping && !suspended) ProfileCycle();
                         } catch (Exception e) {
                             Program.Log("Falha no ciclo de ventilação: " + e.Message);
                             SetUnavailable("Falha ao consultar ou controlar as ventoinhas. Reconectando...");
@@ -316,6 +406,7 @@ namespace FanAggressor {
                 }
                 state.Text = status; state.ForeColor = failed || notice != null ? Color.Salmon : Accent;
                 apply.Enabled = connected && !failed && !suspended && readingAge.ElapsedMilliseconds <= 6000;
+                RefreshProfile(apply.Enabled);
             }
         }
         void SuspendControl() {
@@ -363,5 +454,8 @@ namespace FanAggressor {
             return new Reading { CpuTemp = cpu, GpuTemp = gpu, CpuRpm = 2600 + (cpu - 50) * 60 + boost, GpuRpm = (gpuOff ? 2200 : 2400 + (gpu - 45) * 50) + boost, CpuMode = mode, GpuMode = mode };
         }
         public void Auto() { mode = 1; } public void Max() { mode = 2; } public void Manual(int c, int g) { mode = 3; } public void Dispose() {}
+        int profile = Profiles.Balanced;
+        public ProfileInfo GetProfile() { return new ProfileInfo { Current = profile, SupportedMask = (1 << 0) | (1 << 1) | (1 << 4) | (1 << 5) | (1 << 6) }; }
+        public void SetProfile(int value) { Profiles.SetPacket(value); profile = value; if (value == Profiles.Turbo) mode = 2; }
     }
 }

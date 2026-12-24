@@ -2,7 +2,7 @@
 
 # Fan Aggressor para Windows — Acer Predator PHN16-72
 
-Controle das ventoinhas da CPU e da GPU do **Acer Predator Helios Neo 16 (PHN16-72)** no Windows 11, com curva por temperatura, modo manual, modo híbrido e histórico de temperaturas. Ele fala direto com o firmware Acer (WMI `AcerGamingFunction`), sem depender do PredatorSense.
+Controle das ventoinhas da CPU e da GPU e do perfil de energia do **Acer Predator Helios Neo 16 (PHN16-72)** no Windows 11, com curva por temperatura, modo manual, modo híbrido e histórico de temperaturas. Ele fala direto com o firmware Acer (WMI `AcerGamingFunction`), sem depender do PredatorSense.
 
 > ⚠️ Feito e testado **somente para o PHN16-72**. O programa se recusa a rodar em outros modelos. Use por sua conta e risco.
 
@@ -18,6 +18,7 @@ Controle das ventoinhas da CPU e da GPU do **Acer Predator Helios Neo 16 (PHN16-
   - Máximo
   - Curva por temperatura (5 pontos editáveis, calculada separadamente para CPU e GPU)
   - Híbrido: fica no automático até um limiar e depois aplica reforço sobre a curva
+- **Perfil de energia Acer** (Eco, Silencioso, Balanceado, Desempenho, Turbo), o mesmo do PredatorSense e do botão de modo do teclado, trocado direto pelo firmware (`SetGamingMiscSetting`, índice 0x0B). O programa só oferece os perfis que o firmware aceita no momento (na bateria são menos) e confirma a troca lendo o perfil de volta.
 - **Proteção térmica:** a partir de 90 °C em qualquer sensor, ventilação máxima até os dois caírem para 85 °C.
 - **Funciona com a GPU dedicada desligada** (Optimus/economia de energia). O cartão da GPU mostra "Desligada", e na Curva e no Híbrido a ventoinha da GPU segue a temperatura da CPU, porque os heatpipes são compartilhados.
 - **Aba Histórico:** gráfico de temperatura e rotação (10 min a 7 dias), faixa indicando o modo ativo e tabela comparando média e máxima por modo. Útil para ver se uma curva nova melhorou as temperaturas.

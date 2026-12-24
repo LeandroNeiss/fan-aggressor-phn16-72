@@ -9,8 +9,36 @@ namespace FanAggressor {
         public bool GpuOff { get { return GpuTemp == 0; } }
         public override string ToString() { return string.Format("CPU {0} C / {1} RPM; GPU {2} / {3} RPM; modos {4}/{5}", CpuTemp, CpuRpm, GpuOff ? "desligada" : GpuTemp + " C", GpuRpm, CpuMode, GpuMode); }
     }
+    // Perfis de energia da Acer (os mesmos do PredatorSense e do botão de modo do teclado).
+    // Valores do firmware conforme o driver acer-wmi do Linux (Predator v4, índice 0x0B de GamingMiscSetting).
+    public static class Profiles {
+        public const int Quiet = 0, Balanced = 1, Performance = 4, Turbo = 5, Eco = 6;
+        public static readonly int[] Order = { Eco, Quiet, Balanced, Performance, Turbo };
+        public static string Name(int value) {
+            switch (value) {
+                case Eco: return "Eco";
+                case Quiet: return "Silencioso";
+                case Balanced: return "Balanceado";
+                case Performance: return "Desempenho";
+                case Turbo: return "Turbo";
+                default: return "Desconhecido (" + value + ")";
+            }
+        }
+        public static bool Known(int value) { return Array.IndexOf(Order, value) >= 0; }
+        // O firmware informa os perfis aceitos como um mapa de bits em que o bit N corresponde ao valor N.
+        public static bool Supported(int mask, int value) { return Known(value) && ((mask >> value) & 1) == 1; }
+        public static ulong SetPacket(int value) {
+            if (!Known(value)) throw new ArgumentOutOfRangeException("value");
+            return 0x0BUL | ((ulong)(uint)value << 8);
+        }
+    }
+    public sealed class ProfileInfo {
+        public int Current, SupportedMask;
+    }
     public interface IHardware : IDisposable {
         Reading Read();
+        ProfileInfo GetProfile();
+        void SetProfile(int value);
         void Auto();
         void Max();
         void Manual(int cpu, int gpu);
@@ -100,6 +128,20 @@ namespace FanAggressor {
             if (((mode >> 8) & 3) != 3 || ((mode >> 14) & 3) != 3) Mode(3);
             if (((Call("GetGamingFanSpeed", 1) >> 8) & 255) != (ulong)cpu || ((Call("GetGamingFanSpeed", 4) >> 8) & 255) != (ulong)gpu)
                 throw new InvalidOperationException("A velocidade solicitada não foi confirmada pelo firmware.");
+        }
+        const ulong MiscSupportedProfiles = 0x0A, MiscPlatformProfile = 0x0B;
+        public ProfileInfo GetProfile() {
+            int current = (int)((Call("GetGamingMiscSetting", MiscPlatformProfile) >> 8) & 255);
+            int mask = (int)((Call("GetGamingMiscSetting", MiscSupportedProfiles) >> 8) & 255);
+            return new ProfileInfo { Current = current, SupportedMask = mask };
+        }
+        public void SetProfile(int value) {
+            ulong packet = Profiles.SetPacket(value);
+            int mask = (int)((Call("GetGamingMiscSetting", MiscSupportedProfiles) >> 8) & 255);
+            if (!Profiles.Supported(mask, value)) throw new InvalidOperationException("O firmware não aceita o perfil " + Profiles.Name(value) + " agora (na bateria só alguns perfis ficam disponíveis).");
+            Call("SetGamingMiscSetting", packet);
+            int actual = (int)((Call("GetGamingMiscSetting", MiscPlatformProfile) >> 8) & 255);
+            if (actual != value) throw new InvalidOperationException("O firmware não confirmou o perfil " + Profiles.Name(value) + " (ficou em " + Profiles.Name(actual) + ").");
         }
         public void Dispose() { if (device != null) device.Dispose(); }
     }

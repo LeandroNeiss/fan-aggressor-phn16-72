@@ -10,6 +10,9 @@ namespace FanAggressor {
             public void Max() { Calls.Add("max"); if(FailWrite) throw new Exception("write failed"); }
             public void Manual(int c,int g) { Calls.Add("manual:"+c+":"+g); if(FailWrite) throw new Exception("write failed"); }
             public void Dispose() {}
+            public int Profile = Profiles.Balanced;
+            public ProfileInfo GetProfile() { return new ProfileInfo { Current = Profile, SupportedMask = 0x73 }; }
+            public void SetProfile(int v) { Calls.Add("profile:" + v); Profile = v; }
         }
         static Reading R(int c, int g = 50) { return new Reading { CpuTemp = c, GpuTemp = g, CpuRpm = 3000, GpuRpm = 2250, CpuMode = 1, GpuMode = 1 }; }
         static void Check(bool value, string name) { if(!value) throw new Exception("FAILED: " + name); }
@@ -97,6 +100,27 @@ namespace FanAggressor {
                 var f = new Fake(); var c = new Controller(f);
                 c.Step(new Settings { Mode = Mode.Manual, Cpu = 50, Gpu = 70 }, R(60, 0));
                 Check(f.Calls.Count == 1 && f.Calls[0] == "manual:50:70", "hardware write with GPU off");
+            });
+            test("Acer power profiles: packets, supported mask and validation", delegate {
+                Check(Profiles.SetPacket(Profiles.Turbo) == 0x050B && Profiles.SetPacket(Profiles.Eco) == 0x060B && Profiles.SetPacket(Profiles.Quiet) == 0x000B, "set packets");
+                Throws(() => Profiles.SetPacket(2), "unknown profile 2");
+                Throws(() => Profiles.SetPacket(7), "unknown profile 7");
+                foreach (int v in Profiles.Order) Check(Profiles.Supported(0x73, v), "mask 0x73 supports " + v);
+                Check(!Profiles.Supported(0x42, Profiles.Turbo) && Profiles.Supported(0x42, Profiles.Eco) && Profiles.Supported(0x42, Profiles.Balanced), "battery-like mask");
+                Check(Profiles.Name(Profiles.Balanced) == "Balanceado" && Profiles.Name(9).StartsWith("Desconhecido"), "names");
+            });
+            test("Own profile change does not count as a fan-mode conflict", delegate {
+                var f = new Fake(); var c = new Controller(f);
+                var s = new Settings { Mode = Mode.Manual, Cpu = 50, Gpu = 70 };
+                var r = R(60); r.CpuMode = r.GpuMode = 1;
+                c.Step(s, r);                                       // assumes control (manual)
+                var turbo = R(60); turbo.CpuMode = turbo.GpuMode = 2; // firmware switched fans to max (Turbo)
+                c.ExternalChangeExpected(); c.Step(s, turbo);
+                c.ExternalChangeExpected(); c.Step(s, turbo);       // twice within 15 s: still no conflict
+                Check(f.Calls.Count == 3 && f.Calls[2] == "manual:50:70", "reapplied after own profile change");
+                bool conflict = false;
+                try { c.Step(s, turbo); c.Step(s, turbo); } catch (FanModeConflict) { conflict = true; }
+                Check(conflict, "external repeated change is still detected");
             });
             test("Independent CPU/GPU requests and upper clamping", delegate {
                 var s=new Settings { Mode=Mode.Manual, Cpu=40, Gpu=80 }; var t=new Policy().Decide(s,R(65)); Check(t.Cpu==40 && t.Gpu==80,"independent");

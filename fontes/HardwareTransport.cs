@@ -48,6 +48,17 @@ namespace FanAggressor {
             }
         }
 
+        public ProfileInfo GetProfile() {
+            lock (sync) {
+                string[] values = Request("profile", "ler o perfil de energia").Split(' ');
+                if (values.Length != 2) { StopWorker(); throw new FormatException("Resposta incompleta do perfil de energia."); }
+                return new ProfileInfo { Current = Number(values[0]), SupportedMask = Number(values[1]) };
+            }
+        }
+        public void SetProfile(int value) {
+            Profiles.SetPacket(value);
+            lock (sync) Request("profile-set " + value.ToString(CultureInfo.InvariantCulture), "trocar o perfil de energia");
+        }
         public void Auto() { lock (sync) Request("auto", "voltar ao automático"); }
         public void Max() { lock (sync) Request("max", "ativar a ventilação máxima"); }
         public void Manual(int cpu, int gpu) {
@@ -150,6 +161,10 @@ namespace FanAggressor {
                 case "read":
                     var r = hardware.Read();
                     return string.Format(CultureInfo.InvariantCulture, "OK {0} {1} {2} {3} {4} {5}", r.CpuTemp, r.GpuTemp, r.CpuRpm, r.GpuRpm, r.CpuMode, r.GpuMode);
+                case "profile":
+                    var p = hardware.GetProfile();
+                    return string.Format(CultureInfo.InvariantCulture, "OK {0} {1}", p.Current, p.SupportedMask);
+                case "profile-set": hardware.SetProfile(Number(args[1])); return "OK";
                 case "auto": hardware.Auto(); return "OK";
                 case "max": hardware.Max(); return "OK";
                 case "manual": hardware.Manual(Number(args[1]), Number(args[2])); return "OK";
