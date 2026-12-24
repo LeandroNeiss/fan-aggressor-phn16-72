@@ -20,9 +20,10 @@ namespace FanAggressor {
                     if (!admin) return 1;
                     HardwareTransport.Run(false); return 0;
                 }
+                bool tray = args.Length > 0 && args[0] == "--tray";
                 if (!demo && !admin) {
-                    if (args.Length != 0) throw new InvalidOperationException("Execute este diagnóstico como administrador.");
-                    Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true, Verb = "runas" }); return 0;
+                    if (args.Length != 0 && !tray) throw new InvalidOperationException("Execute este diagnóstico como administrador.");
+                    Process.Start(new ProcessStartInfo(Application.ExecutablePath, tray ? "--tray" : "") { UseShellExecute = true, Verb = "runas" }); return 0;
                 }
                 if (args.Length > 1 && args[0] == "--diagnose") {
                     using (var hw = new HardwareTransport()) File.WriteAllText(args[1], hw.Read().ToString());
@@ -33,7 +34,7 @@ namespace FanAggressor {
                     if (!first) throw new InvalidOperationException("O Fan Aggressor já está aberto. Use a janela existente.");
                     if (args.Length > 1 && args[0] == "--hardware-test") { HardwareTest(args[1]); return 0; }
                     Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-                    Application.Run(new MainForm(demo));
+                    Application.Run(new MainForm(demo) { StartInTray = tray });
                 }
                 return 0;
             } catch (Exception e) {

@@ -122,6 +122,18 @@ namespace FanAggressor {
                 try { c.Step(s, turbo); c.Step(s, turbo); } catch (FanModeConflict) { conflict = true; }
                 Check(conflict, "external repeated change is still detected");
             });
+            test("History CSV keeps clocks and power; old 6-column files still load", delegate {
+                var a = new Sample { Time = new DateTime(2026, 12, 24, 2, 10, 5), Cpu = 70, Gpu = 44, CpuRpm = 5200, GpuRpm = 4700, Mode = 5, CpuMhz = 2157, GpuMhz = 1095, CpuW10 = 543, GpuW10 = 71 };
+                Sample b;
+                Check(History.TryParse(History.Format(a), out b) && b.CpuMhz == 2157 && b.GpuMhz == 1095 && b.CpuW10 == 543 && b.GpuW10 == 71 && b.Gpu == 44 && b.Mode == 5, "roundtrip with telemetry");
+                Check(History.Format(a).EndsWith(";2157;1095;54,3;7,1"), "pt-BR decimal comma for Excel: " + History.Format(a));
+                var off = new Sample { Time = a.Time, Cpu = 60, Gpu = 0, CpuRpm = 4000, GpuRpm = 2200, Mode = 1, CpuMhz = 3100, GpuMhz = -1, CpuW10 = 300, GpuW10 = -1 };
+                Check(History.TryParse(History.Format(off), out b) && b.Gpu == 0 && b.GpuMhz == -1 && b.GpuW10 == -1 && b.CpuW10 == 300, "GPU off keeps blanks");
+                Check(History.TryParse("2026-12-21 14:29:36;68;52;3150;2800;Curva", out b) && b.Cpu == 68 && b.CpuMhz == -1 && b.CpuW10 == -1 && b.Mode == 5, "old format");
+                var st = ModeStats.Compute(new[] { a, off });
+                Check(st.Count == 2, "two modes");
+                foreach (var m in st) if (m.Mode == 5) Check(Math.Abs(m.CpuWAvg - 54.3) < 0.01 && Math.Abs(m.GpuWAvg - 7.1) < 0.01, "power averages"); else Check(m.GpuWAvg < 0 && Math.Abs(m.CpuWAvg - 30) < 0.01, "GPU off power average");
+            });
             test("Independent CPU/GPU requests and upper clamping", delegate {
                 var s=new Settings { Mode=Mode.Manual, Cpu=40, Gpu=80 }; var t=new Policy().Decide(s,R(65)); Check(t.Cpu==40 && t.Gpu==80,"independent");
                 s.Mode=Mode.Hybrid; s.CpuOffset=50; s.GpuOffset=50; t=new Policy().Decide(s,R(85,84)); Check(t.Cpu==100 && t.Gpu==100,"clamp");

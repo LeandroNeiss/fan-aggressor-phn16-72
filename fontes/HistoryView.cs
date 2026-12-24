@@ -235,8 +235,8 @@ namespace FanAggressor {
                         using (var cb = new SolidBrush(Theme.CpuColor)) g.FillEllipse(cb, x - 4, ty(s.Cpu) - 4, 8, 8);
                         if (s.Gpu > 0) using (var gb = new SolidBrush(Theme.GpuColor)) g.FillEllipse(gb, x - 4, ty(s.Gpu) - 4, 8, 8);
                         string text = s.Time.ToString(range.TotalHours > 24 ? "dd/MM HH:mm:ss" : "HH:mm:ss", CultureInfo.GetCultureInfo("pt-BR")) + "\n" +
-                            "CPU  " + s.Cpu + " °C  /  " + s.CpuRpm + " RPM\n" +
-                            "GPU  " + (s.Gpu > 0 ? s.Gpu + " °C" : "desligada") + "  /  " + s.GpuRpm + " RPM\n" +
+                            "CPU  " + s.Cpu + " °C  /  " + s.CpuRpm + " RPM" + Extra(s.CpuMhz, s.CpuWatts) + "\n" +
+                            "GPU  " + (s.Gpu > 0 ? s.Gpu + " °C" : "desligada") + "  /  " + s.GpuRpm + " RPM" + (s.Gpu > 0 ? Extra(s.GpuMhz, s.GpuWatts) : "") + "\n" +
                             "Modo: " + History.ModeName(s.Mode);
                         var size = g.MeasureString(text, font);
                         float bx = x + 12, by = temp.Top + 6;
@@ -250,6 +250,13 @@ namespace FanAggressor {
             }
         }
 
+        // " • 2157 MHz • 54,3 W" (só o que houver)
+        public static string Extra(int mhz, double watts) {
+            string t = "";
+            if (mhz >= 0) t += "  •  " + mhz + " MHz";
+            if (watts >= 0) t += "  •  " + watts.ToString("0.0", CultureInfo.GetCultureInfo("pt-BR")) + " W";
+            return t;
+        }
         static float Legend(Graphics g, float x, float y, Color color, string text, Font font, Brush ink) {
             using (var p = new Pen(color, 3f)) g.DrawLine(p, x, y + 9, x + 18, y + 9);
             g.DrawString(text, font, ink, x + 22, y);
@@ -325,8 +332,8 @@ namespace FanAggressor {
             using (var muted = new SolidBrush(Theme.Muted)) using (var ink = new SolidBrush(Theme.Ink)) using (var small = new Font(font.FontFamily, 9f)) {
                 g.DrawString("COMPARAÇÃO POR MODO NO PERÍODO", small, muted, card.Left + 16, card.Top + 10);
                 g.DrawString("Compare o mesmo tipo de uso (ex.: jogo) antes e depois de mudar o modo ou a curva.", small, muted, card.Left + 300, card.Top + 10);
-                string[] heads = { "Modo", "Tempo", "CPU média", "CPU máx.", "GPU média", "GPU máx.", "RPM CPU", "RPM GPU" };
-                float[] xs = { 16, 190, 280, 380, 470, 570, 660, 750 };
+                string[] heads = { "Modo", "Tempo", "CPU média", "CPU máx.", "GPU média", "GPU máx.", "RPM CPU", "RPM GPU", "W CPU", "W GPU" };
+                float[] xs = { 16, 168, 248, 334, 410, 494, 566, 636, 708, 774 };
                 float scale = Math.Max(1f, (card.Width - 20) / 840f);
                 int y = card.Top + 38;
                 for (int i = 0; i < heads.Length; i++) g.DrawString(heads[i], small, muted, card.Left + xs[i] * scale, y);
@@ -341,7 +348,8 @@ namespace FanAggressor {
                         History.ModeName(m.Mode), Duration(m.Duration),
                         m.CpuAvg.ToString("0.0", pt) + " °C", m.CpuMax + " °C",
                         m.GpuCount == 0 ? "desligada" : m.GpuAvg.ToString("0.0", pt) + " °C", m.GpuCount == 0 ? "—" : m.GpuMax + " °C",
-                        m.CpuRpmAvg.ToString("#,0", pt), m.GpuRpmAvg.ToString("#,0", pt)
+                        m.CpuRpmAvg.ToString("#,0", pt), m.GpuRpmAvg.ToString("#,0", pt),
+                        m.CpuWAvg < 0 ? "—" : m.CpuWAvg.ToString("0.0", pt), m.GpuWAvg < 0 ? "—" : m.GpuWAvg.ToString("0.0", pt)
                     };
                     for (int i = 0; i < cells.Length; i++) g.DrawString(cells[i], font, ink, card.Left + xs[i] * scale + (i == 0 ? 16 : 0), y);
                     y += 22;

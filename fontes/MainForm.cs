@@ -24,6 +24,13 @@ namespace FanAggressor {
         bool exitRequested, trayHintShown;
         readonly ManualResetEvent wake = new ManualResetEvent(false);
         Thread worker;
+        Telemetry telemetry;
+        Label cpuDetail, gpuDetail;
+        CheckBox autostartBox;
+        bool autostartUpdating, startupApply;
+        Mode lastApplied = Mode.Monitor;
+        // Iniciado pelo Windows (--tray): abre direto na bandeja, sem mostrar a janela.
+        public bool StartInTray;
         Controller controller;
         IHardware hardware;
         Guard guard;
@@ -58,11 +65,11 @@ namespace FanAggressor {
             Text = "Fan Aggressor • Windows" + (demo ? " • DEMONSTRAÇÃO" : "");
             Font = new Font("Segoe UI", 10); BackColor = Bg; ForeColor = Ink;
             if (AppIcon != null) Icon = AppIcon;
-            AutoScaleMode = AutoScaleMode.Dpi; ClientSize = new Size(885, 883); MinimumSize = new Size(900, 640); StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleMode = AutoScaleMode.Dpi; ClientSize = new Size(885, 906); MinimumSize = new Size(900, 640); StartPosition = FormStartPosition.CenterScreen;
             history = new History(demo || testHardware != null ? null : Path.Combine(Program.DataDir, "historico"));
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 10, Padding = new Padding(24, 8, 24, 24), AutoScroll = true };
             controlPage = root;
-            int[] heights = { 65, 95, 74, 68, 104, 77, 144, 61, 53, 39 };
+            int[] heights = { 65, 118, 74, 68, 104, 77, 144, 61, 53, 39 };
             foreach (int h in heights) root.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
             Controls.Add(root);
             var title = new Panel { Dock = DockStyle.Fill };
@@ -82,7 +89,7 @@ namespace FanAggressor {
             };
             var sensors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
             sensors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); sensors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            cpuRead = SensorCard(sensors, "CPU"); gpuRead = SensorCard(sensors, "GPU"); root.Controls.Add(sensors);
+            cpuRead = SensorCard(sensors, "CPU", out cpuDetail); gpuRead = SensorCard(sensors, "GPU", out gpuDetail); root.Controls.Add(sensors);
             root.Controls.Add(BuildProfileRow());
             var modes = new Panel { Dock = DockStyle.Fill };
             modes.Controls.Add(Label("MODO DE CONTROLE", 0, 6, 300, 24, 9, Muted));
@@ -120,10 +127,23 @@ namespace FanAggressor {
             var max = Button("Ventilação máxima", 168, 12, 175, 36); max.Click += delegate { mode.SelectedIndex = 4; Apply(null, EventArgs.Empty); }; actions.Controls.Add(max);
             actions.Controls.Add(Label("A partir de 90 °C: máximo no modo manual, híbrido ou curva.\nO X oculta na bandeja. Para fechar: botão direito no ícone da bandeja.", 363, 9, 455, 48, 9, Muted)); root.Controls.Add(actions);
             state = new Label { Dock = DockStyle.Fill, ForeColor = Accent, Text = status, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12), BackColor = Card }; root.Controls.Add(state);
-            root.Controls.Add(new Label { Dock = DockStyle.Fill, Text = "Evite aplicar ajustes no PredatorSense ao mesmo tempo. Os ajustes só entram ao clicar em Aplicar.", ForeColor = Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleLeft });
+            var footer = new Panel { Dock = DockStyle.Fill };
+            autostartBox = new CheckBox { Text = "Iniciar com o Windows (na bandeja)", Dock = DockStyle.Right, Width = 270, ForeColor = Ink, TextAlign = ContentAlignment.MiddleLeft, Enabled = false, Cursor = Cursors.Hand };
+            tips.SetToolTip(autostartBox, "Cria uma tarefa agendada que abre o Fan Aggressor na bandeja ao entrar no Windows, já com o último modo aplicado.");
+            autostartBox.CheckedChanged += AutostartChanged;
+            footer.Controls.Add(new Label { Dock = DockStyle.Fill, Text = "Ao abrir, o último modo aplicado é retomado. Evite ajustar pelo PredatorSense ao mesmo tempo.", ForeColor = Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleLeft });
+            footer.Controls.Add(autostartBox);
+            root.Controls.Add(footer);
             BuildTabs();
             history.LoadAsync(delegate { try { if (IsHandleCreated) BeginInvoke(new Action(delegate { historyView.RefreshNow(); })); } catch (InvalidOperationException) {} });
             if (!demo) LoadSettings();
+            telemetry = new Telemetry(delegate { lock (sync) return reading != null && !reading.GpuOff && readingAge.ElapsedMilliseconds < 6000 && !failed; }, demo);
+            if (!demo) new Thread(delegate() {
+                bool enabled = false;
+                try { Autostart.RefreshPathIfEnabled(); string ignored; enabled = Autostart.IsEnabled(out ignored); }
+                catch (Exception e) { Program.Log("Início automático: " + e.Message); }
+                try { BeginInvoke(new Action(delegate { autostartUpdating = true; autostartBox.Checked = enabled; autostartUpdating = false; autostartBox.Enabled = true; })); } catch (InvalidOperationException) {}
+            }) { IsBackground = true }.Start();
             mode.SelectedIndexChanged += delegate { RefreshEnabled(); }; RefreshEnabled();
             timer = new System.Windows.Forms.Timer { Interval = 500 }; timer.Tick += RefreshDisplay; timer.Start();
             FormClosing += ClosingForm;
@@ -217,6 +237,15 @@ namespace FanAggressor {
             foreach (int v in Profiles.Order) if (Profiles.Supported(mask, v)) names.Add(Profiles.Name(v));
             return names.Count == 0 ? "nenhum" : string.Join(", ", names.ToArray());
         }
+        protected override void SetVisibleCore(bool value) {
+            if (StartInTray && value && !IsHandleCreated) {
+                StartInTray = false;
+                CreateHandle();
+                trayIcon.Visible = true; ShowInTaskbar = false;
+                value = false;
+            }
+            base.SetVisibleCore(value);
+        }
         static bool OnBattery() {
             try { return SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline; } catch { return false; }
         }
@@ -264,10 +293,15 @@ namespace FanAggressor {
         static NumericUpDown Numeric(Panel p, int x, int y, int width, int min, int max, int value, string name) {
             var n = new NumericUpDown { Left = x, Top = y, Width = width, Minimum = min, Maximum = max, Value = value, BackColor = Bg, ForeColor = Ink, BorderStyle = BorderStyle.FixedSingle, AccessibleName = name }; p.Controls.Add(n); return n;
         }
-        static Label SensorCard(TableLayoutPanel p, string name) {
+        static Label SensorCard(TableLayoutPanel p, string name, out Label detail) {
             var card = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 12, 10), BackColor = Card };
             card.Controls.Add(Label(name + "  /  TEMPERATURA E ROTAÇÃO", 16, 10, 370, 23, 9, Muted));
-            var value = Label("— °C   /   — RPM", 16, 39, 370, 40, 22, Ink); card.Controls.Add(value); p.Controls.Add(card); return value;
+            var value = Label("— °C   /   — RPM", 16, 36, 390, 40, 22, Ink); card.Controls.Add(value);
+            detail = Label("— MHz   •   — W", 18, 78, 390, 26, 12, Muted); card.Controls.Add(detail);
+            p.Controls.Add(card); return value;
+        }
+        static string Detail(int mhz, double watts) {
+            return (mhz >= 0 ? mhz + " MHz" : "— MHz") + "   •   " + (watts >= 0 ? watts.ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("pt-BR")) + " W" : "— W");
         }
         Settings ReadSettings() {
             var s = new Settings { Mode = (Mode)mode.SelectedIndex, Cpu = (int)cpu.Value, Gpu = (int)gpu.Value, CpuOffset = (int)cpuOffset.Value, GpuOffset = (int)gpuOffset.Value, Engage = (int)engage.Value, Release = (int)release.Value };
@@ -281,7 +315,8 @@ namespace FanAggressor {
             for (int i = 0; i < temperatures.Length; i++) temperatures[i].Enabled = usesCurve;
             for (int i = 0; i < curve.Length - 1; i++) curve[i].Enabled = usesCurve;
         }
-        void Apply(object sender, EventArgs e) {
+        void Apply(object sender, EventArgs e) { ApplySelected(false); }
+        void ApplySelected(bool silent) {
             try {
                 Settings s;
                 // Emergency/auto actions must remain available even if the editable curve is invalid.
@@ -292,13 +327,46 @@ namespace FanAggressor {
                     requested = s;
                     notice = null;
                     nextConflictDelay = initialConflictDelay;
-                    status = "Aplicando...";
+                    status = silent ? "Retomando o último modo: " + mode.Text + "..." : "Aplicando...";
                 }
                 wake.Set();
-            } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Fan Aggressor", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+                lastApplied = s.Mode;
+                if (!demo) PersistMode(s.Mode);
+            } catch (Exception ex) {
+                if (silent) Program.Log("Retomar o último modo: " + ex.Message);
+                else MessageBox.Show(this, ex.Message, "Fan Aggressor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+        // Guarda o modo aplicado para ser retomado ao abrir. Mantém os ajustes já salvos se os da tela forem inválidos.
+        void PersistMode(Mode applied) {
+            try {
+                Settings s;
+                try { s = ReadSettings(); } catch { s = ReadSavedSettings() ?? new Settings(); }
+                s.Mode = applied;
+                WriteSettings(s);
+            } catch (Exception e) { Program.Log("Não foi possível guardar o modo: " + e.Message); }
+        }
+        static Settings ReadSavedSettings() {
+            try {
+                string path = Path.Combine(Program.DataDir, "settings.json"); if (!File.Exists(path)) return null;
+                var s = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(path)); s.Validate(); return s;
+            } catch { return null; }
+        }
+        static void WriteSettings(Settings s) {
+            Directory.CreateDirectory(Program.DataDir);
+            File.WriteAllText(Path.Combine(Program.DataDir, "settings.json"), new JavaScriptSerializer().Serialize(s));
+        }
+        void AutostartChanged(object sender, EventArgs e) {
+            if (autostartUpdating) return;
+            bool want = autostartBox.Checked;
+            try { if (want) Autostart.Enable(); else Autostart.Disable(); Program.Log("Início automático " + (want ? "ativado" : "desativado") + "."); }
+            catch (Exception ex) {
+                autostartUpdating = true; autostartBox.Checked = !want; autostartUpdating = false;
+                MessageBox.Show(this, ex.Message, "Fan Aggressor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
         void Save(object sender, EventArgs e) {
-            try { var s = ReadSettings(); if (demo) { MessageBox.Show(this, "Ajustes válidos na demonstração.", "Fan Aggressor"); return; } s.Mode = Mode.Monitor; Directory.CreateDirectory(Program.DataDir); File.WriteAllText(Path.Combine(Program.DataDir, "settings.json"), new JavaScriptSerializer().Serialize(s)); MessageBox.Show(this, "Ajustes salvos. O aplicativo sempre abre somente em monitoramento.", "Fan Aggressor"); }
+            try { var s = ReadSettings(); if (demo) { MessageBox.Show(this, "Ajustes válidos na demonstração.", "Fan Aggressor"); return; } s.Mode = lastApplied; WriteSettings(s); MessageBox.Show(this, "Ajustes salvos. Ao abrir, o Fan Aggressor retoma o último modo aplicado (" + History.ModeName((int)lastApplied) + ").", "Fan Aggressor"); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Não foi possível salvar"); }
         }
         void LoadSettings() {
@@ -307,6 +375,9 @@ namespace FanAggressor {
                 var s = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(path)); s.Validate();
                 cpu.Value = s.Cpu; gpu.Value = s.Gpu; cpuOffset.Value = s.CpuOffset; gpuOffset.Value = s.GpuOffset; engage.Value = s.Engage; release.Value = s.Release;
                 for (int i = 0; i < temperatures.Length; i++) { temperatures[i].Value = s.Temperatures[i]; curve[i].Value = s.Points[i]; }
+                // Retoma o último modo aplicado assim que os sensores responderem.
+                mode.SelectedIndex = (int)s.Mode; lastApplied = s.Mode;
+                startupApply = s.Mode != Mode.Monitor;
             } catch (Exception e) { Program.Log("Configuração ignorada: " + e.Message); }
         }
         void Work() {
@@ -358,7 +429,7 @@ namespace FanAggressor {
                                     message = e.Message;
                                 }
                             }
-                            history.Add(r, pausedForConflict != null ? Mode.Auto : s.Mode);
+                            history.Add(r, pausedForConflict != null ? Mode.Auto : s.Mode, telemetry.Latest);
                             lock (sync) {
                                 reading = r; readingAge.Restart();
                                 status = (demo ? "DEMONSTRAÇÃO • " : "") + (notice ?? message);
@@ -412,11 +483,15 @@ namespace FanAggressor {
                     cpuRead.Text = stale ? "Leitura indisponível" : reading.CpuTemp + " °C  /  " + reading.CpuRpm + " RPM";
                     gpuRead.Text = stale ? "Leitura indisponível" : (reading.GpuOff ? "Desligada" : reading.GpuTemp + " °C") + "  /  " + reading.GpuRpm + " RPM";
                     cpuRead.ForeColor = !stale && reading.CpuTemp >= 90 ? Color.Orange : Ink;
+                    var t = telemetry.Latest;
+                    cpuDetail.Text = stale ? "" : Detail(t.CpuMhz, t.CpuWatts);
+                    gpuDetail.Text = stale ? "" : reading.GpuOff ? "Desligada (economia de energia)" : Detail(t.GpuMhz, t.GpuWatts);
                 }
                 state.Text = status; state.ForeColor = failed || notice != null ? Color.Salmon : Accent;
                 apply.Enabled = connected && !failed && !suspended && readingAge.ElapsedMilliseconds <= 6000;
                 RefreshProfile(apply.Enabled);
             }
+            if (startupApply && apply.Enabled) { startupApply = false; ApplySelected(true); }
         }
         void SuspendControl() {
             lock (sync) { suspended = true; requested = new Settings(); notice = null; status = "Controle pausado. O aplicativo voltará a apenas monitorar."; }
@@ -458,6 +533,7 @@ namespace FanAggressor {
             if (worker != null) worker.Join(5000);
         }
         protected override void OnFormClosed(FormClosedEventArgs e) {
+            if (telemetry != null) telemetry.Dispose();
             trayIcon.Dispose();
             trayMenu.Dispose();
             base.OnFormClosed(e);
