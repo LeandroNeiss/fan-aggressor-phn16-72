@@ -297,11 +297,11 @@ namespace FanAggressor {
             var card = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 12, 10), BackColor = Card };
             card.Controls.Add(Label(name + "  /  TEMPERATURA E ROTAÇÃO", 16, 10, 370, 23, 9, Muted));
             var value = Label("— °C   /   — RPM", 16, 36, 390, 40, 22, Ink); card.Controls.Add(value);
-            detail = Label("— MHz   •   — W", 18, 78, 390, 26, 12, Muted); card.Controls.Add(detail);
+            detail = Label("— %   •   — MHz   •   — W", 18, 78, 390, 26, 12, Muted); card.Controls.Add(detail);
             p.Controls.Add(card); return value;
         }
-        static string Detail(int mhz, double watts) {
-            return (mhz >= 0 ? mhz + " MHz" : "— MHz") + "   •   " + (watts >= 0 ? watts.ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("pt-BR")) + " W" : "— W");
+        static string Detail(int pct, int mhz, double watts) {
+            return (pct >= 0 ? pct + " %" : "— %") + "   •   " + (mhz >= 0 ? mhz + " MHz" : "— MHz") + "   •   " + (watts >= 0 ? watts.ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("pt-BR")) + " W" : "— W");
         }
         Settings ReadSettings() {
             var s = new Settings { Mode = (Mode)mode.SelectedIndex, Cpu = (int)cpu.Value, Gpu = (int)gpu.Value, CpuOffset = (int)cpuOffset.Value, GpuOffset = (int)gpuOffset.Value, Engage = (int)engage.Value, Release = (int)release.Value };
@@ -484,8 +484,8 @@ namespace FanAggressor {
                     gpuRead.Text = stale ? "Leitura indisponível" : (reading.GpuOff ? "Desligada" : reading.GpuTemp + " °C") + "  /  " + reading.GpuRpm + " RPM";
                     cpuRead.ForeColor = !stale && reading.CpuTemp >= 90 ? Color.Orange : Ink;
                     var t = telemetry.Latest;
-                    cpuDetail.Text = stale ? "" : Detail(t.CpuMhz, t.CpuWatts);
-                    gpuDetail.Text = stale ? "" : reading.GpuOff ? "Desligada (economia de energia)" : Detail(t.GpuMhz, t.GpuWatts);
+                    cpuDetail.Text = stale ? "" : Detail(t.CpuPct, t.CpuMhz, t.CpuWatts);
+                    gpuDetail.Text = stale ? "" : reading.GpuOff ? "Desligada (economia de energia)" : Detail(t.GpuPct, t.GpuMhz, t.GpuWatts);
                 }
                 state.Text = status; state.ForeColor = failed || notice != null ? Color.Salmon : Accent;
                 apply.Enabled = connected && !failed && !suspended && readingAge.ElapsedMilliseconds <= 6000;

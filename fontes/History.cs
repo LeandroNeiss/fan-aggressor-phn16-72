@@ -12,6 +12,7 @@ namespace FanAggressor {
         public byte Mode;                        // modo do Fan Aggressor (enum Mode)
         public short CpuMhz, GpuMhz;             // -1: sem leitura
         public short CpuW10, GpuW10;             // potência em décimos de watt; -1: sem leitura
+        public short CpuPct, GpuPct;             // uso em %; -1: sem leitura
         public double CpuWatts { get { return CpuW10 < 0 ? -1 : CpuW10 / 10.0; } }
         public double GpuWatts { get { return GpuW10 < 0 ? -1 : GpuW10 / 10.0; } }
     }
@@ -22,7 +23,8 @@ namespace FanAggressor {
         public static readonly TimeSpan Keep = TimeSpan.FromDays(7);
         const int KeepFilesDays = 30;
         const string OldHeader = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo";
-        const string Header = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo;cpu_mhz;gpu_mhz;cpu_w;gpu_w";
+        const string Header14 = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo;cpu_mhz;gpu_mhz;cpu_w;gpu_w";
+        const string Header = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo;cpu_mhz;gpu_mhz;cpu_w;gpu_w;cpu_uso;gpu_uso";
         readonly object sync = new object();
         readonly List<Sample> samples = new List<Sample>();
         readonly string folder;
@@ -87,7 +89,8 @@ namespace FanAggressor {
                 CpuRpm = (short)Math.Min(short.MaxValue, r.CpuRpm), GpuRpm = (short)Math.Min(short.MaxValue, r.GpuRpm),
                 Mode = (byte)mode,
                 CpuMhz = Clip(t.CpuMhz), GpuMhz = r.GpuOff ? (short)-1 : Clip(t.GpuMhz),
-                CpuW10 = t.CpuWatts < 0 ? (short)-1 : Clip(t.CpuWatts * 10), GpuW10 = r.GpuOff || t.GpuWatts < 0 ? (short)-1 : Clip(t.GpuWatts * 10)
+                CpuW10 = t.CpuWatts < 0 ? (short)-1 : Clip(t.CpuWatts * 10), GpuW10 = r.GpuOff || t.GpuWatts < 0 ? (short)-1 : Clip(t.GpuWatts * 10),
+                CpuPct = Clip(t.CpuPct), GpuPct = r.GpuOff ? (short)-1 : Clip(t.GpuPct)
             };
             lock (sync) {
                 samples.Add(s);
@@ -129,7 +132,8 @@ namespace FanAggressor {
             try {
                 if (!File.Exists(path)) return;
                 string[] lines = File.ReadAllLines(path, Encoding.UTF8);
-                if (lines.Length == 0 || lines[0].TrimStart('\uFEFF') != OldHeader) return;
+                string first = lines.Length == 0 ? null : lines[0].TrimStart('\uFEFF');
+                if (first != OldHeader && first != Header14) return;
                 lines[0] = Header;
                 File.WriteAllLines(path, lines, new UTF8Encoding(true));
             } catch (Exception e) { Program.Log("Histórico: " + e.Message); }
@@ -171,7 +175,8 @@ namespace FanAggressor {
             var pt = CultureInfo.GetCultureInfo("pt-BR");
             return s.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + ";" + s.Cpu + ";" + (s.Gpu > 0 ? s.Gpu.ToString(CultureInfo.InvariantCulture) : "") + ";" + s.CpuRpm + ";" + s.GpuRpm + ";" + ModeName(s.Mode)
                 + ";" + (s.CpuMhz >= 0 ? s.CpuMhz.ToString(CultureInfo.InvariantCulture) : "") + ";" + (s.GpuMhz >= 0 ? s.GpuMhz.ToString(CultureInfo.InvariantCulture) : "")
-                + ";" + (s.CpuW10 >= 0 ? s.CpuWatts.ToString("0.0", pt) : "") + ";" + (s.GpuW10 >= 0 ? s.GpuWatts.ToString("0.0", pt) : "");
+                + ";" + (s.CpuW10 >= 0 ? s.CpuWatts.ToString("0.0", pt) : "") + ";" + (s.GpuW10 >= 0 ? s.GpuWatts.ToString("0.0", pt) : "")
+                + ";" + (s.CpuPct >= 0 ? s.CpuPct.ToString(CultureInfo.InvariantCulture) : "") + ";" + (s.GpuPct >= 0 ? s.GpuPct.ToString(CultureInfo.InvariantCulture) : "");
         }
 
         public static bool TryParse(string line, out Sample s) {
@@ -187,7 +192,7 @@ namespace FanAggressor {
             int mode = -1;
             for (int m = 0; m <= 5; m++) if (ModeName(m) == f[5]) { mode = m; break; }
             if (mode < 0) return false;
-            s = new Sample { Time = t, Cpu = cpu, Gpu = gpu, CpuRpm = cpuRpm, GpuRpm = gpuRpm, Mode = (byte)mode, CpuMhz = -1, GpuMhz = -1, CpuW10 = -1, GpuW10 = -1 };
+            s = new Sample { Time = t, Cpu = cpu, Gpu = gpu, CpuRpm = cpuRpm, GpuRpm = gpuRpm, Mode = (byte)mode, CpuMhz = -1, GpuMhz = -1, CpuW10 = -1, GpuW10 = -1, CpuPct = -1, GpuPct = -1 };
             if (f.Length >= 10) {   // colunas novas (clock e potência); arquivos antigos têm só 6
                 var pt = CultureInfo.GetCultureInfo("pt-BR");
                 short v; double w;
@@ -195,6 +200,11 @@ namespace FanAggressor {
                 if (short.TryParse(f[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) s.GpuMhz = v;
                 if (double.TryParse(f[8], NumberStyles.Float, pt, out w)) s.CpuW10 = (short)Math.Round(w * 10);
                 if (double.TryParse(f[9], NumberStyles.Float, pt, out w)) s.GpuW10 = (short)Math.Round(w * 10);
+            }
+            if (f.Length >= 12) {   // uso da CPU e da GPU (versão 1.4.2 em diante)
+                short v;
+                if (short.TryParse(f[10], NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) s.CpuPct = v;
+                if (short.TryParse(f[11], NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) s.GpuPct = v;
             }
             return true;
         }

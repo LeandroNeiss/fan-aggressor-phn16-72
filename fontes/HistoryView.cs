@@ -235,8 +235,8 @@ namespace FanAggressor {
                         using (var cb = new SolidBrush(Theme.CpuColor)) g.FillEllipse(cb, x - 4, ty(s.Cpu) - 4, 8, 8);
                         if (s.Gpu > 0) using (var gb = new SolidBrush(Theme.GpuColor)) g.FillEllipse(gb, x - 4, ty(s.Gpu) - 4, 8, 8);
                         string text = s.Time.ToString(range.TotalHours > 24 ? "dd/MM HH:mm:ss" : "HH:mm:ss", CultureInfo.GetCultureInfo("pt-BR")) + "\n" +
-                            "CPU  " + s.Cpu + " °C  /  " + s.CpuRpm + " RPM" + Extra(s.CpuMhz, s.CpuWatts) + "\n" +
-                            "GPU  " + (s.Gpu > 0 ? s.Gpu + " °C" : "desligada") + "  /  " + s.GpuRpm + " RPM" + (s.Gpu > 0 ? Extra(s.GpuMhz, s.GpuWatts) : "") + "\n" +
+                            "CPU  " + s.Cpu + " °C  /  " + s.CpuRpm + " RPM" + Extra(s.CpuPct, s.CpuMhz, s.CpuWatts) + "\n" +
+                            "GPU  " + (s.Gpu > 0 ? s.Gpu + " °C" : "desligada") + "  /  " + s.GpuRpm + " RPM" + (s.Gpu > 0 ? Extra(s.GpuPct, s.GpuMhz, s.GpuWatts) : "") + "\n" +
                             "Modo: " + History.ModeName(s.Mode);
                         var size = g.MeasureString(text, font);
                         float bx = x + 12, by = temp.Top + 6;
@@ -251,8 +251,9 @@ namespace FanAggressor {
         }
 
         // " • 2157 MHz • 54,3 W" (só o que houver)
-        public static string Extra(int mhz, double watts) {
+        public static string Extra(int pct, int mhz, double watts) {
             string t = "";
+            if (pct >= 0) t += "  •  " + pct + " %";
             if (mhz >= 0) t += "  •  " + mhz + " MHz";
             if (watts >= 0) t += "  •  " + watts.ToString("0.0", CultureInfo.GetCultureInfo("pt-BR")) + " W";
             return t;

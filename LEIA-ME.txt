@@ -42,12 +42,13 @@ bandeja ao entrar no Windows, como administrador e sem a pergunta do UAC.
 Desmarque a caixa para remover a tarefa. Se mover o .exe de pasta, abra-o
 uma vez pelo novo local para a tarefa ser atualizada.
 
-Clock e energia
-Os cartões mostram o clock (MHz) e a energia (W) da CPU e da GPU. A CPU usa
+Uso, clock e energia
+Os cartões mostram o uso (%), o clock (MHz) e a energia (W) da CPU e da GPU.
+O uso da CPU é o mesmo número do Gerenciador de Tarefas. A CPU usa
 contadores do próprio Windows; a GPU usa a biblioteca NVML, que vem com o driver
 NVIDIA, e só é consultada com a GPU ligada (consultar acordaria a GPU). Se um
 valor não estiver disponível, aparece "—". O histórico grava esses valores
-nas colunas cpu_mhz, gpu_mhz, cpu_w e gpu_w do CSV.
+nas colunas cpu_mhz, gpu_mhz, cpu_w, gpu_w, cpu_uso e gpu_uso do CSV.
 
 Fechar e bandeja
 O X da janela (ou Alt+F4) só oculta o Fan Aggressor na bandeja; o controle

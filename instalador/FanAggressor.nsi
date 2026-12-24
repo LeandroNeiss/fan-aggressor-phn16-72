@@ -6,7 +6,7 @@ RequestExecutionLevel admin
 
 !define APP      "Fan Aggressor"
 !define EXE      "FanAggressor.exe"
-!define VERSION  "1.4.1"
+!define VERSION  "1.4.2"
 !define PUBLISHER "Leandro Neiss Camargo"
 !define URL      "https://github.com/LeandroNeiss/fan-aggressor-phn16-72"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FanAggressor"

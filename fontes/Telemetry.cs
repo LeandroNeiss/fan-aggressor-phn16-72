@@ -10,12 +10,14 @@ namespace FanAggressor {
     // Valores ausentes ficam em -1 (sensor indisponível ou GPU desligada).
     public sealed class TelemetrySnapshot {
         public int CpuMhz = -1, GpuMhz = -1;
+        public int CpuPct = -1, GpuPct = -1;     // uso em %
         public double CpuWatts = -1, GpuWatts = -1;
         public TelemetrySnapshot Copy() { return (TelemetrySnapshot)MemberwiseClone(); }
     }
 
     // Clock e potência da CPU e da GPU, lidos fora do ciclo das ventoinhas (thread própria),
     // para uma leitura lenta nunca atrasar o controle.
+    //  - Uso da CPU: contador "% Processor Utility" (o mesmo número do Gerenciador de Tarefas).
     //  - Clock da CPU: contador "% Processor Performance" × clock base (o mesmo cálculo do Gerenciador de Tarefas).
     //  - Potência da CPU: contadores "Energy Meter" do Windows (RAPL do pacote da CPU), sem driver extra.
     //  - GPU NVIDIA: NVML (nvml.dll do driver), só enquanto a GPU estiver ligada, para não acordá-la à toa.
@@ -26,9 +28,9 @@ namespace FanAggressor {
         readonly Thread thread;
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         TelemetrySnapshot latest = new TelemetrySnapshot();
-        PerformanceCounter cpuPerf, cpuPower;
+        PerformanceCounter cpuPerf, cpuPower, cpuUse;
         double baseMhz;
-        bool cpuClockFailed, cpuPowerFailed, loggedCpu, loggedGpu;
+        bool cpuClockFailed, cpuPowerFailed, cpuUseFailed, loggedCpu, loggedGpu;
         DateTime nextGpu = DateTime.MinValue;
         int gpuFailures;
         readonly DateTime started = DateTime.Now;
@@ -54,7 +56,8 @@ namespace FanAggressor {
             double t = (DateTime.Now - started).TotalSeconds;
             bool on = gpuOn();
             return new TelemetrySnapshot {
-                CpuMhz = (int)(2400 + 1400 * Math.Abs(Math.Sin(t / 30))), CpuWatts = 25 + 40 * Math.Abs(Math.Sin(t / 30)),
+                CpuMhz = (int)(2400 + 1400 * Math.Abs(Math.Sin(t / 30))), CpuWatts = 25 + 40 * Math.Abs(Math.Sin(t / 30)), CpuPct = (int)(10 + 80 * Math.Abs(Math.Sin(t / 30))),
+                GpuPct = on ? (int)(5 + 90 * Math.Abs(Math.Sin(t / 45))) : -1,
                 GpuMhz = on ? (int)(900 + 1200 * Math.Abs(Math.Sin(t / 45))) : -1, GpuWatts = on ? 8 + 60 * Math.Abs(Math.Sin(t / 45)) : -1
             };
         }
@@ -66,6 +69,10 @@ namespace FanAggressor {
                 double pct = cpuPerf.NextValue();
                 if (pct > 0 && baseMhz > 0) s.CpuMhz = (int)Math.Round(pct * baseMhz / 100.0);
             } catch (Exception e) { if (!cpuClockFailed) Program.Log("Clock da CPU indisponível: " + e.Message); cpuClockFailed = true; cpuPerf = null; }
+            if (cpuUse != null) try {
+                double use = cpuUse.NextValue();
+                s.CpuPct = (int)Math.Round(Math.Max(0, Math.Min(100, use)));
+            } catch (Exception e) { if (!cpuUseFailed) Program.Log("Uso da CPU indisponível: " + e.Message); cpuUseFailed = true; cpuUse = null; }
             if (cpuPower != null) try {
                 float raw = cpuPower.NextValue();
                 s.CpuWatts = ToWatts(raw);
@@ -73,7 +80,7 @@ namespace FanAggressor {
             } catch (Exception e) { if (!cpuPowerFailed) Program.Log("Potência da CPU indisponível: " + e.Message); cpuPowerFailed = true; cpuPower = null; }
             if (gpuOn()) {
                 if (DateTime.Now >= nextGpu) { ReadGpu(s); nextGpu = DateTime.Now.AddSeconds(gpuFailures > 3 ? 60 : 4); }
-                else { s.GpuMhz = previous.GpuMhz; s.GpuWatts = previous.GpuWatts; }
+                else { s.GpuMhz = previous.GpuMhz; s.GpuWatts = previous.GpuWatts; s.GpuPct = previous.GpuPct; }
             } else nextGpu = DateTime.MinValue; // GPU desligada: não consulta a NVML, que a acordaria
             return s;
         }
@@ -92,6 +99,13 @@ namespace FanAggressor {
                 cpuPerf = new PerformanceCounter("Processor Information", "% Processor Performance", "_Total", true);
                 cpuPerf.NextValue();
             } catch (Exception e) { Program.Log("Clock da CPU indisponível: " + e.Message); cpuPerf = null; cpuClockFailed = true; }
+            // "% Processor Utility" acompanha o Gerenciador de Tarefas (pode passar de 100 com turbo; é limitado a 100).
+            // Em Windows sem ele, cai para "% Processor Time".
+            try { cpuUse = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", true); cpuUse.NextValue(); }
+            catch {
+                try { cpuUse = new PerformanceCounter("Processor Information", "% Processor Time", "_Total", true); cpuUse.NextValue(); }
+                catch (Exception e) { Program.Log("Uso da CPU indisponível: " + e.Message); cpuUse = null; cpuUseFailed = true; }
+            }
             try {
                 if (PerformanceCounterCategory.Exists("Energy Meter")) {
                     var category = new PerformanceCounterCategory("Energy Meter");
@@ -116,6 +130,8 @@ namespace FanAggressor {
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetClockInfo(IntPtr device, int clockType, out uint mhz);
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint milliwatts);
+        [StructLayout(LayoutKind.Sequential)] struct NvmlUtilization { public uint Gpu, Memory; }
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out NvmlUtilization utilization);
         const int NvmlClockGraphics = 0;
         bool nvmlChecked, nvmlAvailable;
 
@@ -142,8 +158,10 @@ namespace FanAggressor {
                 uint mhz, mw;
                 if (nvmlDeviceGetClockInfo(device, NvmlClockGraphics, out mhz) == 0 && mhz > 0) s.GpuMhz = (int)mhz;
                 if (nvmlDeviceGetPowerUsage(device, out mw) == 0 && mw > 0) s.GpuWatts = mw / 1000.0;
+                NvmlUtilization use;
+                if (nvmlDeviceGetUtilizationRates(device, out use) == 0 && use.Gpu <= 100) s.GpuPct = (int)use.Gpu;
                 gpuFailures = 0;
-                if (!loggedGpu) { loggedGpu = true; Program.Log("Telemetria GPU (NVML): " + s.GpuMhz + " MHz, " + s.GpuWatts.ToString("0.00", CultureInfo.InvariantCulture) + " W."); }
+                if (!loggedGpu) { loggedGpu = true; Program.Log("Telemetria GPU (NVML): " + s.GpuPct + " %, " + s.GpuMhz + " MHz, " + s.GpuWatts.ToString("0.00", CultureInfo.InvariantCulture) + " W."); }
             } catch (Exception e) {
                 gpuFailures++;
                 if (gpuFailures == 1) Program.Log("Dados da GPU indisponíveis: " + e.Message);
@@ -153,6 +171,6 @@ namespace FanAggressor {
             }
         }
 
-        public void Dispose() { stop.Set(); thread.Join(3000); try { if (cpuPerf != null) cpuPerf.Dispose(); if (cpuPower != null) cpuPower.Dispose(); } catch {} }
+        public void Dispose() { stop.Set(); thread.Join(3000); try { if (cpuPerf != null) cpuPerf.Dispose(); if (cpuPower != null) cpuPower.Dispose(); if (cpuUse != null) cpuUse.Dispose(); } catch {} }
     }
 }
