@@ -68,10 +68,6 @@ namespace FanAggressor {
             var title = new Panel { Dock = DockStyle.Fill };
             title.Controls.Add(Label("FAN AGGRESSOR", 0, 0, 600, 34, 22, Ink));
             title.Controls.Add(Label("Windows 11  /  Acer Predator PHN16-72" + (demo ? "  /  DADOS SIMULADOS" : ""), 1, 39, 760, 24, 10, Muted)); root.Controls.Add(title);
-            var hide = Button("Ocultar na bandeja", 644, 0, 166, 34);
-            hide.Name = "HideToTrayButton";
-            hide.Click += delegate { HideToTray(); };
-            title.Controls.Add(hide);
             trayMenu = new ContextMenuStrip();
             trayMenu.Items.Add("Abrir Fan Aggressor", null, delegate { RestoreFromTray(); });
             trayMenu.Items.Add(new ToolStripSeparator());

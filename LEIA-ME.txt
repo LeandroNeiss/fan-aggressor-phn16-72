@@ -59,10 +59,10 @@ menos. Use Voltar ao automático para entregar o controle ao firmware Acer.
 Evite aplicar configurações pelo PredatorSense enquanto este programa estiver
 controlando as ventoinhas. A adaptação cobre ventilação e monitoramento térmico.
 
-Para continuar com a janela oculta, clique em Ocultar na bandeja. O ícone
-fica na área de notificação, perto do relógio (veja a seta ^ se necessário).
-Dê dois cliques para reabrir. Para fechar, clique no X da janela ou use a opção
-Sair no menu do ícone. Ao sair, o programa volta ao automático se estiver
+O X da janela oculta o programa na bandeja. O ícone fica na área de
+notificação, perto do relógio (veja a seta ^ se necessário). Dê dois cliques
+para reabrir. Para fechar, clique com o botão direito no ícone e escolha
+Fechar Fan Aggressor. Ao sair, o programa volta ao automático se estiver
 controlando as ventoinhas.
 
 Se uma leitura falhar ou exceder o prazo, o aplicativo tenta voltar ao
