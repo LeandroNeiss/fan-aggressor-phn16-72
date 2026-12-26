@@ -166,6 +166,26 @@ namespace FanAggressor {
                 var demoKb = new DemoHardware(); demoKb.KbSet(stat); Check(Lighting.Mismatch(stat, demoKb.KbGet()) == null, "demo write/read-back");
                 Check(Lighting.WriteAllowedFrom == new DateTime(2027, 1, 2), "write lock date");
             });
+            test("Color wheel math: RGB <-> HSV round trip", delegate {
+                var cases = new[] { System.Drawing.Color.FromArgb(255, 0, 0), System.Drawing.Color.FromArgb(0, 255, 0), System.Drawing.Color.FromArgb(0, 0, 255),
+                    System.Drawing.Color.FromArgb(0, 0, 0), System.Drawing.Color.FromArgb(255, 255, 255), System.Drawing.Color.FromArgb(128, 128, 128),
+                    System.Drawing.Color.FromArgb(255, 255, 0), System.Drawing.Color.FromArgb(0, 255, 255), System.Drawing.Color.FromArgb(255, 0, 255),
+                    System.Drawing.Color.FromArgb(0, 174, 199), System.Drawing.Color.FromArgb(160, 0, 255) };
+                foreach (var c in cases) {
+                    double h, s, v; ColorMath.ToHsv(c, out h, out s, out v);
+                    var back = ColorMath.FromHsv(h, s, v);
+                    Check(back.R == c.R && back.G == c.G && back.B == c.B, "round trip " + c.R + "," + c.G + "," + c.B);
+                }
+                double hh, ss, vv;
+                ColorMath.ToHsv(System.Drawing.Color.FromArgb(255, 0, 0), out hh, out ss, out vv); Check(hh == 0 && ss == 1 && vv == 1, "red hsv");
+                ColorMath.ToHsv(System.Drawing.Color.FromArgb(0, 255, 0), out hh, out ss, out vv); Check(Math.Abs(hh - 120) < 1e-9 && ss == 1, "green hsv");
+                ColorMath.ToHsv(System.Drawing.Color.FromArgb(0, 0, 255), out hh, out ss, out vv); Check(Math.Abs(hh - 240) < 1e-9, "blue hsv");
+                ColorMath.ToHsv(System.Drawing.Color.FromArgb(0, 0, 0), out hh, out ss, out vv); Check(ss == 0 && vv == 0, "black hsv");
+                ColorMath.ToHsv(System.Drawing.Color.FromArgb(255, 255, 255), out hh, out ss, out vv); Check(ss == 0 && vv == 1, "white hsv");
+                ColorMath.ToHsv(System.Drawing.Color.FromArgb(128, 128, 128), out hh, out ss, out vv); Check(ss == 0 && Math.Abs(vv - 128 / 255.0) < 1e-9, "gray hsv");
+                System.Drawing.Color hx; Check(ColorMath.TryHex("#00AEC7", out hx) && hx.R == 0 && hx.G == 174 && hx.B == 199 && ColorMath.ToHex(hx) == "#00AEC7", "hex");
+                Check(!ColorMath.TryHex("#12345", out hx) && !ColorMath.TryHex("#GGGGGG", out hx), "bad hex");
+            });
             return string.Join(Environment.NewLine, report) + Environment.NewLine + report.Count + " tests passed. No hardware writes.";
         }
     }

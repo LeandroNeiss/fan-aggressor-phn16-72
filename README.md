@@ -24,7 +24,7 @@ Controle das ventoinhas da CPU e da GPU e do perfil de energia do **Acer Predato
 - **Proteção térmica:** a partir de 90 °C em qualquer sensor, ventilação máxima até os dois caírem para 85 °C.
 - **Funciona com a GPU dedicada desligada** (Optimus/economia de energia). O cartão da GPU mostra "Desligada", e na Curva e no Híbrido a ventoinha da GPU segue a temperatura da CPU, porque os heatpipes são compartilhados.
 - **Aba Histórico:** gráficos de temperatura, rotação, uso (CPU, GPU e RAM), energia, clock e memória (RAM e virtual comprometida), de 10 min a 7 dias, com faixa indicando o modo ativo e tabela comparando média e máxima por modo. Os **inícios do Windows** aparecem como linhas tracejadas (vermelhas quando o desligamento anterior não foi limpo: Kernel-Power 41 / evento 6008), para achar o que aconteceu antes de uma queda.
-- **Aba Iluminação (experimental):** lê o efeito, a velocidade, o brilho, a direção e a cor do teclado (`GetGamingKBBacklight`) e a cor de cada zona (`GetGamingRgbKb`), pela mesma AcerGamingFunction das ventoinhas, sem OpenRGB nem drivers extras. A escrita (`SetGamingKBBacklight` / `SetGamingRgbKb`) vem desligada, valida as faixas, relê e avisa se o teclado não confirmar. Ainda não testada no PHN16-72.
+- **Aba Iluminação (experimental):** lê o efeito, a velocidade, o brilho, a direção e a cor do teclado (`GetGamingKBBacklight`) e a cor de cada zona (`GetGamingRgbKb`), pela mesma AcerGamingFunction das ventoinhas, sem OpenRGB nem drivers extras. A escrita (`SetGamingKBBacklight` / `SetGamingRgbKb`) vem desligada, valida as faixas, relê e avisa se o teclado não confirmar. Ainda não testada no PHN16-72. A cor é escolhida num seletor próprio (roda HSV, luminosidade, R/G/B, #RRGGBB, cores rápidas e salvas) com prévia do teclado; mexer na roda nunca envia nada ao firmware.
 - **Registro à prova de queda:** o CSV e o `log.txt` são confirmados no disco (`Flush(true)`), com intervalo ajustável (0 = cada leitura). O programa também avisa se o driver `inpoutx64` estiver em execução (só consulta o estado).
 - **Registro em CSV**, um arquivo por dia em `%LOCALAPPDATA%\FanAggressorWindows\historico` (abre direto no Excel; arquivos com mais de 30 dias são apagados).
 - **Segurança:** toda a comunicação WMI roda em um processo separado com prazo de resposta. Um processo vigia ("watchdog") devolve o controle ao automático da Acer se o programa travar ou fechar. Se o PredatorSense ou o firmware mudarem o modo repetidamente, o programa pausa o controle em vez de brigar com eles.
@@ -77,6 +77,7 @@ fontes/
   History.cs            Registro das leituras (memória + CSV diário)
   HistoryView.cs        Aba Histórico: gráficos e comparação por modo
   Lighting.cs           Aba Iluminação: teclado RGB pela AcerGamingFunction
+  ColorPicker.cs        Roda de cores, barra de luminosidade e prévia do teclado
   Boots.cs              Inícios do Windows (GetTickCount64 e log do Sistema)
   Telemetry.cs          Uso, clock, energia e memória
   MainForm.cs           Interface (Windows Forms)

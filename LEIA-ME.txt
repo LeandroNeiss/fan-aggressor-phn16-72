@@ -67,6 +67,11 @@ nem WinRing0. A escrita vem desligada e fica bloqueada até 02/01/2027; depois,
 marque "Permitir enviar ao teclado". Antes de enviar, o programa confere as
 faixas (efeito 0-7, velocidade 1-9, brilho 0-100, direção 1/2, cor 0-255);
 depois, relê o teclado e mostra erro se o valor não conferir.
+A cor é escolhida na própria aba: roda (matiz e saturação), barra de
+luminosidade, campos R, G, B e #RRGGBB, cores rápidas e 5 cores salvas.
+"Aplicar em" escolhe o teclado inteiro ou uma zona; clicar na amostra de uma
+zona a seleciona. Mexer na roda só muda a prévia na tela: nada é enviado ao
+teclado até clicar em Aplicar.
 
 Inícios do Windows e quedas
 O gráfico marca com linha tracejada cada vez que o Windows iniciou (log do

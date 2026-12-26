@@ -3,8 +3,8 @@
 1 ICON "fan.ico"
 1 24 "app.manifest"
 1 VERSIONINFO
-FILEVERSION 1,4,4,0
-PRODUCTVERSION 1,4,4,0
+FILEVERSION 1,4,5,0
+PRODUCTVERSION 1,4,5,0
 FILEFLAGSMASK 0x3F
 FILEFLAGS 0x0
 FILEOS 0x40004
@@ -17,12 +17,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Leandro Neiss Camargo"
       VALUE "FileDescription", "Fan Aggressor - controle de ventoinhas Acer Predator PHN16-72"
-      VALUE "FileVersion", "1.4.4.0"
+      VALUE "FileVersion", "1.4.5.0"
       VALUE "InternalName", "FanAggressor"
       VALUE "LegalCopyright", "Copyright (c) 2026 Fred AC e Leandro Neiss Camargo - MIT"
       VALUE "OriginalFilename", "FanAggressor.exe"
       VALUE "ProductName", "Fan Aggressor"
-      VALUE "ProductVersion", "1.4.4"
+      VALUE "ProductVersion", "1.4.5"
     END
   END
   BLOCK "VarFileInfo"
