@@ -39,16 +39,17 @@ namespace FanAggressor {
             top.Controls.Add(new Label { Text = "MOSTRAR", Left = 0, Top = 52, Width = 70, Height = 22, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9) });
             // Intervalo de gravação no disco (0 = na hora), guardado entre aberturas do programa
             history.FlushSeconds = LoadFlushSeconds();
-            var flushLabel = new Label { Text = "Gravar no disco a cada", Left = 528, Top = 52, Width = 140, Height = 22, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.TopRight };
-            var flush = new NumericUpDown { Left = 670, Top = 48, Width = 52, Minimum = 0, Maximum = 60, Value = history.FlushSeconds, BackColor = Theme.ButtonBg, ForeColor = Theme.Ink, Font = new Font("Segoe UI", 10) };
-            var flushHint = new Label { Text = "s (0 = na hora)", Left = 726, Top = 52, Width = 110, Height = 22, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9) };
+            var flushLabel = new Label { Text = "Gravar a cada", Left = 586, Top = 52, Width = 92, Height = 22, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.TopRight };
+            var flush = new NumericUpDown { Left = 680, Top = 48, Width = 50, Minimum = 0, Maximum = 60, Value = history.FlushSeconds, BackColor = Theme.ButtonBg, ForeColor = Theme.Ink, Font = new Font("Segoe UI", 10) };
+            var flushHint = new Label { Text = "s (0 = na hora)", Left = 734, Top = 52, Width = 104, Height = 22, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9) };
             flush.ValueChanged += delegate { history.FlushSeconds = (int)flush.Value; SaveFlushSeconds((int)flush.Value); };
             top.Controls.Add(flushLabel); top.Controls.Add(flush); top.Controls.Add(flushHint);
             table = new HistoryTable { Dock = DockStyle.Bottom, Height = 176 };
             chart = new HistoryChart { Dock = DockStyle.Fill };
             for (int i = 0; i < HistoryChart.PanelNames.Length; i++) {
                 int index = i;
-                var b = Theme.MakeButton(HistoryChart.PanelNames[i], 72 + i * 76, 44, 72, 32);
+                var b = Theme.MakeButton(HistoryChart.PanelNames[i], 72 + i * 84, 44, 80, 32);
+                b.Font = new Font("Segoe UI", 9);
                 b.Click += delegate { chart.Shown[index] = !chart.Shown[index]; UpdateToggles(); chart.Invalidate(); };
                 top.Controls.Add(b); toggleButtons.Add(b);
             }
@@ -60,6 +61,20 @@ namespace FanAggressor {
             refresh.Tick += delegate { if (Visible) RefreshNow(); };
             refresh.Start();
             VisibleChanged += delegate { if (Visible) RefreshNow(); };
+            // Inícios do Windows (para marcar quedas e reinícios no gráfico): agora e a cada 5 minutos
+            LoadBoots();
+            var bootsTimer = new Timer { Interval = 300000 };
+            bootsTimer.Tick += delegate { LoadBoots(); };
+            bootsTimer.Start();
+        }
+
+        void LoadBoots() {
+            bool persist = history.Persistent;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                try { HistoryChart.BootMarks = Boots.Load(8, persist); }
+                catch (Exception ex) { Program.Log("Inícios do Windows: " + ex.Message); return; }
+                try { if (IsHandleCreated) BeginInvoke(new Action(delegate { chart.Invalidate(); })); } catch (InvalidOperationException) { }
+            });
         }
 
         void UpdateButtons() {
@@ -163,6 +178,8 @@ namespace FanAggressor {
         // Painéis do gráfico, de cima para baixo. A aba Histórico liga e desliga cada um.
         public static readonly string[] PanelNames = { "Temp.", "Rotação", "Uso", "Energia", "Clock", "Memória" };
         public bool[] Shown = { true, true, true, true, true, true };
+        // Inícios do Windows a marcar no gráfico (preenchido em segundo plano pela aba Histórico).
+        public static BootMark[] BootMarks = new BootMark[0];
         public static readonly Color RamColor = Color.FromArgb(190, 140, 255), VirtColor = Color.FromArgb(255, 214, 102);
 
         sealed class Line { public Color Color; public Func<Column, bool> Has; public Func<Column, double> Value; public float Width = 1.8f; }
@@ -354,6 +371,20 @@ namespace FanAggressor {
                     else if (lastMode >= 0 && (start + TimeSpan.FromTicks((long)(x * ticksPerPx)) - lastSeen).TotalSeconds <= 10) modeHere = lastMode;
                     if (modeHere < 0) continue;
                     using (var b = new SolidBrush(Theme.ModeColor(modeHere))) g.FillRectangle(b, left + x, strip.Top, 1, strip.Height);
+                }
+
+                // Inícios do Windows: linha tracejada; vermelha quando o desligamento anterior não foi limpo (queda)
+                foreach (var boot in BootMarks) {
+                    if (boot.Time < start || boot.Time > end) continue;
+                    float bx0 = left + (float)((boot.Time - start).Ticks / ticksPerPx);
+                    Color bc = boot.Unexpected ? Color.FromArgb(255, 90, 90) : Color.FromArgb(205, 214, 228);
+                    using (var bp = new Pen(bc, 1.6f) { DashStyle = DashStyle.Dash }) g.DrawLine(bp, bx0, panels[0].Rect.Top, bx0, strip.Bottom);
+                    string bl = (boot.Unexpected ? "queda → Windows reiniciou " : "Windows iniciou ") + boot.Time.ToString(range.TotalHours > 24 ? "dd/MM HH:mm" : "HH:mm", pt);
+                    var bs = g.MeasureString(bl, small);
+                    float lx0 = bx0 + 4; if (lx0 + bs.Width > right) lx0 = bx0 - bs.Width - 4;
+                    float ly0 = strip.Top - bs.Height - 3;
+                    using (var bb = new SolidBrush(Color.FromArgb(220, 12, 17, 26))) g.FillRectangle(bb, lx0 - 2, ly0, bs.Width + 4, bs.Height);
+                    using (var bt = new SolidBrush(bc)) g.DrawString(bl, small, bt, lx0, ly0);
                 }
 
                 // Cursor com os valores do ponto mais próximo

@@ -139,6 +139,33 @@ namespace FanAggressor {
                 var s=new Settings { Mode=Mode.Manual, Cpu=40, Gpu=80 }; var t=new Policy().Decide(s,R(65)); Check(t.Cpu==40 && t.Gpu==80,"independent");
                 s.Mode=Mode.Hybrid; s.CpuOffset=50; s.GpuOffset=50; t=new Policy().Decide(s,R(85,84)); Check(t.Cpu==100 && t.Gpu==100,"clamp");
             });
+            test("Keyboard lighting: parse, packets, ranges and read-back comparison", delegate {
+                var st = Lighting.Parse(new byte[] { 3, 5, 80, 0xFF, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0 });
+                Check(st.Effect == 3 && st.Speed == 5 && st.Brightness == 80 && st.Direction == 2, "parse wave");
+                Throws(() => Lighting.Parse(new byte[] { 9, 5, 80, 0xFF, 2, 0, 0, 0, 3 }), "effect out of range on read");
+                Throws(() => Lighting.Parse(new byte[] { 0, 0, 101, 0xFF, 0, 0, 0, 0, 3 }), "brightness out of range on read");
+                var wave = new KbState { Effect = 3, Speed = 4, Brightness = 60, Direction = 1 };
+                var pw = Lighting.SetPacket(wave);
+                Check(pw.Length == 16 && pw[0] == 3 && pw[1] == 4 && pw[2] == 60 && pw[3] == 8 && pw[4] == 1 && pw[9] == 1 && pw[8] == 0 && pw[15] == 0, "wave packet");
+                var stat = Lighting.Normalize(new KbState { Effect = 0, Speed = 7, Brightness = 100, Direction = 2, R = 10, G = 20, B = 30 });
+                var ps = Lighting.SetPacket(stat);
+                Check(ps[1] == 0 && ps[3] == 0 && ps[4] == 0 && ps[5] == 10 && ps[6] == 20 && ps[7] == 30 && ps[9] == 1, "static packet");
+                Check(Lighting.Normalize(new KbState { Effect = 2, Speed = 3, Brightness = 50, Direction = 1, R = 255 }).R == 0, "neon has no color");
+                Throws(() => Lighting.SetPacket(new KbState { Effect = 8, Speed = 1, Brightness = 50, Direction = 1 }), "effect 8");
+                Throws(() => Lighting.SetPacket(new KbState { Effect = 1, Speed = 10, Brightness = 50, Direction = 1 }), "speed 10");
+                Throws(() => Lighting.SetPacket(new KbState { Effect = 1, Speed = 0, Brightness = 50, Direction = 1 }), "speed 0 with motion");
+                Throws(() => Lighting.SetPacket(new KbState { Effect = 1, Speed = 3, Brightness = 101, Direction = 1 }), "brightness 101");
+                Throws(() => Lighting.SetPacket(new KbState { Effect = 1, Speed = 3, Brightness = 50, Direction = 3 }), "direction 3");
+                Throws(() => Lighting.SetPacket(new KbState { Effect = 0, Speed = 3, Brightness = 50 }), "static with speed");
+                Check(Lighting.ZonePacket(4, System.Drawing.Color.FromArgb(0x11, 0x22, 0x33)) == 0x33221104UL, "zone packet");
+                Throws(() => Lighting.ZonePacket(3, System.Drawing.Color.Red), "zone 3");
+                var zc = Lighting.ZoneColor(0x33221100UL); Check(zc.R == 0x11 && zc.G == 0x22 && zc.B == 0x33, "zone color");
+                Throws(() => Lighting.ZoneColor(0x33221101UL), "zone status");
+                Check(Lighting.Mismatch(wave, new KbState { Effect = 3, Speed = 4, Brightness = 60, Direction = 1 }) == null, "same state");
+                Check(Lighting.Mismatch(wave, new KbState { Effect = 3, Speed = 4, Brightness = 40, Direction = 1 }) != null, "brightness differs");
+                var demoKb = new DemoHardware(); demoKb.KbSet(stat); Check(Lighting.Mismatch(stat, demoKb.KbGet()) == null, "demo write/read-back");
+                Check(Lighting.WriteAllowedFrom == new DateTime(2027, 1, 2), "write lock date");
+            });
             return string.Join(Environment.NewLine, report) + Environment.NewLine + report.Count + " tests passed. No hardware writes.";
         }
     }

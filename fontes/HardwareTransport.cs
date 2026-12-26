@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -11,7 +12,7 @@ using System.Windows.Forms;
 namespace FanAggressor {
     // All WMI work happens in a disposable child process. A synchronous COM call
     // can ignore its requested timeout, so the caller enforces a real deadline.
-    public sealed class HardwareTransport : IHardware {
+    public sealed class HardwareTransport : IHardware, IKeyboardLights {
         readonly bool simulated;
         readonly int timeoutMs;
         readonly object sync = new object();
@@ -65,6 +66,30 @@ namespace FanAggressor {
             AcerHardware.SpeedPacket(1, cpu);
             AcerHardware.SpeedPacket(4, gpu);
             lock (sync) Request(string.Format(CultureInfo.InvariantCulture, "manual {0} {1}", cpu, gpu), "ajustar as ventoinhas");
+        }
+
+        // Iluminação do teclado: mesmo processo de WMI, mesma trava e mesmo prazo.
+        public KbState KbGet() {
+            lock (sync) {
+                string reply = Request("kb-get", "ler a iluminação do teclado");
+                try { return Lighting.Parse(Lighting.FromHex(reply)); } catch (FormatException) { StopWorker(); throw new FormatException("Resposta inválida da iluminação do teclado."); }
+            }
+        }
+        public Color KbZoneGet(int zone) {
+            if (!Lighting.ValidZone(zone)) throw new ArgumentOutOfRangeException("zone");
+            lock (sync) {
+                string[] v = Request("kb-zone-get " + zone.ToString(CultureInfo.InvariantCulture), "ler a cor da zona " + zone).Split(' ');
+                if (v.Length != 3) { StopWorker(); throw new FormatException("Resposta incompleta da zona " + zone + "."); }
+                return Color.FromArgb(Number(v[0]), Number(v[1]), Number(v[2]));
+            }
+        }
+        public void KbSet(KbState s) {
+            Lighting.SetPacket(s);   // valida antes de mandar ao processo de WMI
+            lock (sync) Request(string.Format(CultureInfo.InvariantCulture, "kb-set {0} {1} {2} {3} {4} {5} {6}", s.Effect, s.Speed, s.Brightness, s.Direction, s.R, s.G, s.B), "enviar o efeito ao teclado");
+        }
+        public void KbZoneSet(int zone, Color c) {
+            Lighting.ZonePacket(zone, c);
+            lock (sync) Request(string.Format(CultureInfo.InvariantCulture, "kb-zone-set {0} {1} {2} {3}", zone, c.R, c.G, c.B), "enviar a cor da zona " + zone);
         }
 
         string Request(string command, string description) {
@@ -124,6 +149,11 @@ namespace FanAggressor {
         }
 
         static int Number(string value) { return int.Parse(value, CultureInfo.InvariantCulture); }
+        static IKeyboardLights Keyboard(IHardware h) {
+            var k = h as IKeyboardLights;
+            if (k == null) throw new InvalidOperationException("Iluminação do teclado indisponível.");
+            return k;
+        }
 
         public static void Run(bool simulated) {
             using (var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8))
@@ -168,6 +198,16 @@ namespace FanAggressor {
                 case "auto": hardware.Auto(); return "OK";
                 case "max": hardware.Max(); return "OK";
                 case "manual": hardware.Manual(Number(args[1]), Number(args[2])); return "OK";
+                case "kb-get": return "OK " + Lighting.Hex(Keyboard(hardware).KbGet().Raw);
+                case "kb-zone-get":
+                    var z = Keyboard(hardware).KbZoneGet(Number(args[1]));
+                    return string.Format(CultureInfo.InvariantCulture, "OK {0} {1} {2}", z.R, z.G, z.B);
+                case "kb-set":
+                    Keyboard(hardware).KbSet(new KbState { Effect = Number(args[1]), Speed = Number(args[2]), Brightness = Number(args[3]), Direction = Number(args[4]), R = Number(args[5]), G = Number(args[6]), B = Number(args[7]) });
+                    return "OK";
+                case "kb-zone-set":
+                    Keyboard(hardware).KbZoneSet(Number(args[1]), Color.FromArgb(Number(args[2]), Number(args[3]), Number(args[4])));
+                    return "OK";
                 case "hang":
                     if (simulated) Thread.Sleep(Timeout.Infinite);
                     break;

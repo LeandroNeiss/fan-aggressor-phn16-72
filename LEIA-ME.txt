@@ -59,6 +59,22 @@ segundos o registro é gravado e confirmado no disco; 0 = cada leitura na hora
 (o padrão), para o registro chegar até os últimos segundos se o Windows travar.
 As leituras acontecem a cada 2 s.
 
+Aba Iluminação (experimental)
+Mostra o efeito, a velocidade, o brilho, a direção e a cor do teclado, e a cor
+de cada zona (1, 2, 4 e 8; a ordem física ainda não foi confirmada), lidos pela
+AcerGamingFunction, a mesma interface das ventoinhas. Não usa OpenRGB, inpoutx64
+nem WinRing0. A escrita vem desligada e fica bloqueada até 02/01/2027; depois,
+marque "Permitir enviar ao teclado". Antes de enviar, o programa confere as
+faixas (efeito 0-7, velocidade 1-9, brilho 0-100, direção 1/2, cor 0-255);
+depois, relê o teclado e mostra erro se o valor não conferir.
+
+Inícios do Windows e quedas
+O gráfico marca com linha tracejada cada vez que o Windows iniciou (log do
+Sistema e GetTickCount64). A linha fica vermelha quando houve Kernel-Power 41
+ou evento 6008, ou seja, o desligamento anterior não foi limpo (queda). O log.txt
+e o CSV são confirmados no disco, e o programa avisa no alto da aba Controle se
+o driver inpoutx64 estiver em execução (só consulta o estado).
+
 Fechar e bandeja
 O X da janela (ou Alt+F4) só oculta o Fan Aggressor na bandeja; o controle
 das ventoinhas continua. Para abrir de novo, clique duas vezes no ícone. Para

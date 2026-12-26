@@ -8,7 +8,18 @@ using System.Windows.Forms;
 namespace FanAggressor {
     static class Program {
         public static string DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FanAggressorWindows");
-        public static void Log(string text) { try { Directory.CreateDirectory(DataDir); string p = Path.Combine(DataDir, "log.txt"); if (File.Exists(p) && new FileInfo(p).Length > 1000000) File.Delete(p); File.AppendAllText(p, DateTime.Now.ToString("s") + " " + text + Environment.NewLine); } catch {} }
+        static readonly object logLock = new object();
+        // Cada linha do log é confirmada no disco (Flush(true)), para não se perder numa queda brusca.
+        public static void Log(string text) {
+            try {
+                lock (logLock) {
+                    Directory.CreateDirectory(DataDir); string p = Path.Combine(DataDir, "log.txt");
+                    if (File.Exists(p) && new FileInfo(p).Length > 1000000) File.Delete(p);
+                    byte[] line = System.Text.Encoding.UTF8.GetBytes(DateTime.Now.ToString("s") + " " + text + Environment.NewLine);
+                    using (var fs = new FileStream(p, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { fs.Write(line, 0, line.Length); fs.Flush(true); }
+                }
+            } catch {}
+        }
         [STAThread] static int Main(string[] args) {
             try {
                 if (args.Length > 0 && args[0] == "--self-test") { File.WriteAllText(args[1], Tests.Run()); return 0; }

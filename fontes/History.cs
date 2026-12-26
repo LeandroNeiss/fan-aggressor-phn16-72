@@ -40,6 +40,7 @@ namespace FanAggressor {
         public bool Loaded { get; private set; }
 
         public History(string folder) { this.folder = folder; }
+        public bool Persistent { get { return folder != null; } }
         // Intervalo para gravar no disco, em segundos. 0: cada leitura é gravada e confirmada na hora.
         public volatile int FlushSeconds;
         public string Folder { get { return folder; } }

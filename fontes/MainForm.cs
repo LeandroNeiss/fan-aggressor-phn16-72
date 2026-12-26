@@ -26,7 +26,24 @@ namespace FanAggressor {
         readonly ManualResetEvent wake = new ManualResetEvent(false);
         Thread worker;
         Telemetry telemetry;
-        Label ramLabel;
+        Label ramLabel, subtitle;
+        string SubtitleText { get { return "Windows 11  /  Acer Predator PHN16-72" + (demo ? "  /  DADOS SIMULADOS" : ""); } }
+        // Só consulta o estado do driver inpoutx64 (o programa não o usa nem o altera).
+        void CheckInpout() {
+            if (demo) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                bool running = Boots.InpoutRunning();
+                try {
+                    if (IsHandleCreated) BeginInvoke(new Action(delegate {
+                        if (running && !inpoutWarned) Program.Log("Aviso: o driver inpoutx64 está em execução.");
+                        inpoutWarned = running;
+                        subtitle.Text = SubtitleText + (running ? "   •   ⚠ driver inpoutx64 em execução" : "");
+                        subtitle.ForeColor = running ? Color.FromArgb(255, 176, 32) : Muted;
+                    }));
+                } catch (InvalidOperationException) { }
+            });
+        }
+        bool inpoutWarned;
         Label cpuDetail, gpuDetail;
         CheckBox autostartBox;
         bool autostartUpdating, startupApply;
@@ -48,7 +65,8 @@ namespace FanAggressor {
         readonly History history;
         HistoryView historyView;
         TableLayoutPanel controlPage;
-        Button controlTab, historyTab;
+        Button controlTab, historyTab, lightingTab;
+        LightingView lightingView;
         readonly Button[] profileButtons = new Button[Profiles.Order.Length];
         Label profileLabel;
         readonly ToolTip tips = new ToolTip();
@@ -76,8 +94,8 @@ namespace FanAggressor {
             Controls.Add(root);
             var title = new Panel { Dock = DockStyle.Fill };
             title.Controls.Add(Label("FAN AGGRESSOR", 0, 0, 420, 34, 22, Ink));
-            title.Controls.Add(Label("Windows 11  /  Acer Predator PHN16-72" + (demo ? "  /  DADOS SIMULADOS" : ""), 1, 39, 620, 24, 10, Muted));
-            ramLabel = Label("RAM   — / — GB\nVIRTUAL   — / — GB", 400, 0, 437, 60, 11, Ink);
+            subtitle = Label(SubtitleText, 1, 39, 620, 24, 10, Muted); title.Controls.Add(subtitle);
+            ramLabel = Label("RAM   — / — GB\nVIRTUAL   — / — GB", 400, 0, 437, 40, 11, Ink);
             ramLabel.TextAlign = ContentAlignment.TopRight; title.Controls.Add(ramLabel); root.Controls.Add(title);
             trayMenu = new ContextMenuStrip();
             trayMenu.Items.Add("Abrir Fan Aggressor", null, delegate { RestoreFromTray(); });
@@ -150,6 +168,8 @@ namespace FanAggressor {
             }) { IsBackground = true }.Start();
             mode.SelectedIndexChanged += delegate { RefreshEnabled(); }; RefreshEnabled();
             timer = new System.Windows.Forms.Timer { Interval = 500 }; timer.Tick += RefreshDisplay; timer.Start();
+            HandleCreated += delegate { CheckInpout(); };
+            var inpoutTimer = new System.Windows.Forms.Timer { Interval = 60000 }; inpoutTimer.Tick += delegate { CheckInpout(); }; inpoutTimer.Start();
             FormClosing += ClosingForm;
             SystemEvents.PowerModeChanged += PowerChanged; SystemEvents.SessionEnding += SessionEnding;
             worker = new Thread(Work) { IsBackground = true, Name = "Acer fan monitor" }; worker.Start();
@@ -261,32 +281,37 @@ namespace FanAggressor {
         }
         void BuildTabs() {
             historyView = new HistoryView(history) { Dock = DockStyle.Fill, Visible = false };
+            lightingView = new LightingView(hardware as IKeyboardLights, demo) { Dock = DockStyle.Fill, Visible = false };
             var bar = new Panel { Dock = DockStyle.Top, Height = 50, BackColor = Bg };
-            controlTab = TabButton("Controle", 24); historyTab = TabButton("Histórico", 162);
-            controlTab.Click += delegate { ShowTab(false); };
-            historyTab.Click += delegate { ShowTab(true); };
-            bar.Controls.Add(controlTab); bar.Controls.Add(historyTab);
+            controlTab = TabButton("Controle", 24); historyTab = TabButton("Histórico", 162); lightingTab = TabButton("Iluminação", 300);
+            controlTab.Click += delegate { ShowTab(0); };
+            historyTab.Click += delegate { ShowTab(1); };
+            lightingTab.Click += delegate { ShowTab(2); };
+            bar.Controls.Add(controlTab); bar.Controls.Add(historyTab); bar.Controls.Add(lightingTab);
             bar.Paint += delegate(object sender, PaintEventArgs e) {
                 using (var line = new Pen(Color.FromArgb(42, 54, 70))) e.Graphics.DrawLine(line, 24, bar.Height - 1, bar.Width - 24, bar.Height - 1);
-                var active = historyView.Visible ? historyTab : controlTab;
+                var active = historyView.Visible ? historyTab : lightingView.Visible ? lightingTab : controlTab;
                 using (var accent = new SolidBrush(Accent)) e.Graphics.FillRectangle(accent, active.Left, bar.Height - 3, active.Width, 3);
             };
-            Controls.Add(historyView); Controls.Add(bar);
-            controlPage.BringToFront(); historyView.BringToFront();
-            ShowTab(false);
+            Controls.Add(historyView); Controls.Add(lightingView); Controls.Add(bar);
+            controlPage.BringToFront(); historyView.BringToFront(); lightingView.BringToFront();
+            ShowTab(0);
         }
         Button TabButton(string text, int x) {
             var b = new Button { Text = text, Left = x, Top = 10, Width = 130, Height = 36, FlatStyle = FlatStyle.Flat, BackColor = Bg, ForeColor = Muted, Cursor = Cursors.Hand, Font = new Font("Segoe UI", 10.5f) };
             b.FlatAppearance.BorderSize = 0; b.FlatAppearance.MouseOverBackColor = Card; b.FlatAppearance.MouseDownBackColor = Card;
             return b;
         }
-        void ShowTab(bool showHistory) {
-            historyView.Visible = showHistory; controlPage.Visible = !showHistory;
-            controlTab.ForeColor = showHistory ? Muted : Ink; historyTab.ForeColor = showHistory ? Ink : Muted;
-            controlTab.Font = new Font("Segoe UI", 10.5f, showHistory ? FontStyle.Regular : FontStyle.Bold);
-            historyTab.Font = new Font("Segoe UI", 10.5f, showHistory ? FontStyle.Bold : FontStyle.Regular);
+        void ShowTab(int tab) {
+            historyView.Visible = tab == 1; lightingView.Visible = tab == 2; controlPage.Visible = tab == 0;
+            var tabs = new[] { controlTab, historyTab, lightingTab };
+            for (int i = 0; i < tabs.Length; i++) {
+                tabs[i].ForeColor = i == tab ? Ink : Muted;
+                tabs[i].Font = new Font("Segoe UI", 10.5f, i == tab ? FontStyle.Bold : FontStyle.Regular);
+            }
             if (controlTab.Parent != null) controlTab.Parent.Invalidate();
-            if (showHistory) historyView.RefreshNow();
+            if (tab == 1) historyView.RefreshNow();
+            if (tab == 2) lightingView.OnShown();
         }
         static Label Label(string text, int x, int y, int w, int h, float size, Color color) { return new Label { Text = text, Left = x, Top = y, Width = w, Height = h, ForeColor = color, Font = new Font("Segoe UI", size) }; }
         static Button Button(string text, int x, int y, int w, int h) { var b = new Button { Text = text, Left = x, Top = y, Width = w, Height = h, BackColor = Color.FromArgb(40, 58, 72), ForeColor = Ink, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand }; b.FlatAppearance.BorderColor = Color.FromArgb(65, 88, 106); return b; }
@@ -549,7 +574,7 @@ namespace FanAggressor {
             base.OnFormClosed(e);
         }
     }
-    public sealed class DemoHardware : IHardware {
+    public sealed class DemoHardware : IHardware, IKeyboardLights {
         int mode = 1;
         readonly DateTime started = DateTime.Now;
         // Dados simulados variando no tempo; a GPU "desliga" por um trecho a cada 4 minutos.
@@ -565,5 +590,12 @@ namespace FanAggressor {
         int profile = Profiles.Balanced;
         public ProfileInfo GetProfile() { return new ProfileInfo { Current = profile, SupportedMask = (1 << 0) | (1 << 1) | (1 << 4) | (1 << 5) | (1 << 6) }; }
         public void SetProfile(int value) { Profiles.SetPacket(value); profile = value; if (value == Profiles.Turbo) mode = 2; }
+        // Teclado simulado (mesmos formatos do firmware)
+        byte[] kb = { 3, 5, 80, 0xFF, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0 };
+        readonly Color[] zones = { Color.FromArgb(255, 0, 60), Color.FromArgb(255, 120, 0), Color.FromArgb(0, 200, 255), Color.FromArgb(120, 0, 255) };
+        public KbState KbGet() { return Lighting.Parse(kb); }
+        public Color KbZoneGet(int zone) { int i = Array.IndexOf(Lighting.Zones, zone); if (i < 0) throw new ArgumentOutOfRangeException("zone"); return zones[i]; }
+        public void KbSet(KbState s) { var p = Lighting.SetPacket(s); kb = new byte[] { p[0], p[1], p[2], 0xFF, p[4], p[5], p[6], p[7], 3, 0, 0, 0, 0, 0, 0 }; }
+        public void KbZoneSet(int zone, Color c) { Lighting.ZonePacket(zone, c); zones[Array.IndexOf(Lighting.Zones, zone)] = c; }
     }
 }

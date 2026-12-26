@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Management;
 
 namespace FanAggressor {
@@ -44,7 +45,7 @@ namespace FanAggressor {
         void Manual(int cpu, int gpu);
     }
     // Independently implemented Windows WMI adapter. Protocol references in LEIA-ME.txt.
-    public sealed class AcerHardware : IHardware {
+    public sealed class AcerHardware : IHardware, IKeyboardLights {
         ManagementObject device;
         bool sensorsChecked;
         public AcerHardware(bool validateSensors = true) {
@@ -143,6 +144,75 @@ namespace FanAggressor {
             catch (InvalidOperationException e) { throw new InvalidOperationException("O firmware recusou o perfil " + Profiles.Name(value) + " (" + e.Message + ")."); }
             int actual = (int)((Call("GetGamingMiscSetting", MiscPlatformProfile) >> 8) & 255);
             if (actual != value) throw new InvalidOperationException("O firmware não confirmou o perfil " + Profiles.Name(value) + " (ficou em " + Profiles.Name(actual) + ").");
+        }
+        // ---- Iluminação do teclado (ver Lighting.cs) ----
+        static object Prop(ManagementBaseObject o, string name) {
+            foreach (PropertyData p in o.Properties) if (p.Name == name) return p.Value;
+            return null;
+        }
+        static void CheckReturn(ManagementBaseObject output, string method) {
+            if (output == null) throw new InvalidOperationException(method + ": resposta vazia.");
+            object ret = Prop(output, "gmReturn");
+            if (ret != null && Convert.ToUInt64(ret) != 0) throw new InvalidOperationException(method + ": firmware retornou " + ret + ".");
+        }
+        static byte[] Bytes(object value, string method) {
+            var direct = value as byte[];
+            if (direct != null) return direct;
+            var array = value as Array;
+            if (array == null) throw new InvalidOperationException(method + ": resposta sem bytes.");
+            var b = new byte[array.Length];
+            for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(array.GetValue(i));
+            return b;
+        }
+        public KbState KbGet() {
+            const string method = "GetGamingKBBacklight";
+            using (var args = device.GetMethodParameters(method)) {
+                args["gmInput"] = 1u;
+                using (var output = device.InvokeMethod(method, args, new InvokeMethodOptions { Timeout = TimeSpan.FromSeconds(4) })) {
+                    CheckReturn(output, method);
+                    return Lighting.Parse(Bytes(Prop(output, "gmOutput"), method));
+                }
+            }
+        }
+        public Color KbZoneGet(int zone) {
+            if (!Lighting.ValidZone(zone)) throw new ArgumentOutOfRangeException("zone");
+            using (var args = device.GetMethodParameters("GetGamingRgbKb")) {
+                args["gmInput"] = (uint)zone;
+                using (var output = device.InvokeMethod("GetGamingRgbKb", args, new InvokeMethodOptions { Timeout = TimeSpan.FromSeconds(4) })) {
+                    CheckReturn(output, "GetGamingRgbKb");
+                    object v = Prop(output, "gmOutput");
+                    if (v == null) throw new InvalidOperationException("GetGamingRgbKb: resposta vazia.");
+                    return Lighting.ZoneColor(Convert.ToUInt64(v));
+                }
+            }
+        }
+        public void KbSet(KbState state) {
+            byte[] packet = Lighting.SetPacket(state);   // valida as faixas
+            const string method = "SetGamingKBBacklight";
+            using (var args = device.GetMethodParameters(method)) {
+                args["gmInput"] = packet;
+                using (var output = device.InvokeMethod(method, args, new InvokeMethodOptions { Timeout = TimeSpan.FromSeconds(4) })) {
+                    CheckReturn(output, method);
+                    object status = Prop(output, "gmOutput");
+                    if (status != null && !(status is Array) && (Convert.ToUInt64(status) & 255) != 0) throw new InvalidOperationException(method + ": firmware retornou " + (Convert.ToUInt64(status) & 255) + ".");
+                }
+            }
+            string diff = Lighting.Mismatch(state, KbGet());
+            if (diff != null) throw new InvalidOperationException("O teclado não confirmou o efeito (releitura: " + diff + ").");
+        }
+        public void KbZoneSet(int zone, Color color) {
+            ulong packet = Lighting.ZonePacket(zone, color);   // valida a zona
+            using (var args = device.GetMethodParameters("SetGamingRgbKb")) {
+                args["gmInput"] = packet;
+                using (var output = device.InvokeMethod("SetGamingRgbKb", args, new InvokeMethodOptions { Timeout = TimeSpan.FromSeconds(4) })) {
+                    CheckReturn(output, "SetGamingRgbKb");
+                    object status = Prop(output, "gmOutput");
+                    if (status != null && (Convert.ToUInt64(status) & 255) != 0) throw new InvalidOperationException("SetGamingRgbKb: firmware retornou " + (Convert.ToUInt64(status) & 255) + ".");
+                }
+            }
+            Color actual = KbZoneGet(zone);
+            if (actual.R != color.R || actual.G != color.G || actual.B != color.B)
+                throw new InvalidOperationException(string.Format("A zona {0} não confirmou a cor (releitura {1},{2},{3} em vez de {4},{5},{6}).", zone, actual.R, actual.G, actual.B, color.R, color.G, color.B));
         }
         public void Dispose() { if (device != null) device.Dispose(); }
     }
