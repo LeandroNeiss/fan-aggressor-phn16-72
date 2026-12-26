@@ -48,7 +48,16 @@ O uso da CPU é o mesmo número do Gerenciador de Tarefas. A CPU usa
 contadores do próprio Windows; a GPU usa a biblioteca NVML, que vem com o driver
 NVIDIA, e só é consultada com a GPU ligada (consultar acordaria a GPU). Se um
 valor não estiver disponível, aparece "—". O histórico grava esses valores
-nas colunas cpu_mhz, gpu_mhz, cpu_w, gpu_w, cpu_uso e gpu_uso do CSV.
+nas colunas cpu_mhz, gpu_mhz, cpu_w, gpu_w, cpu_uso, gpu_uso, ram_uso, ram_gb,
+virtual_gb e virtual_limite_gb do CSV.
+No alto da aba Controle aparecem a RAM em uso e a memória virtual comprometida
+(o "Confirmada" do Gerenciador de Tarefas: RAM + arquivo de paginação).
+Na aba Histórico, os botões em "Mostrar" ligam e desligam os gráficos de
+temperatura, rotação, uso (CPU, GPU e RAM), energia, clock e memória (GB).
+O campo "Gravar no disco a cada" (aba Histórico) define de quantos em quantos
+segundos o registro é gravado e confirmado no disco; 0 = cada leitura na hora
+(o padrão), para o registro chegar até os últimos segundos se o Windows travar.
+As leituras acontecem a cada 2 s.
 
 Fechar e bandeja
 O X da janela (ou Alt+F4) só oculta o Fan Aggressor na bandeja; o controle

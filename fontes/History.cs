@@ -13,6 +13,11 @@ namespace FanAggressor {
         public short CpuMhz, GpuMhz;             // -1: sem leitura
         public short CpuW10, GpuW10;             // potência em décimos de watt; -1: sem leitura
         public short CpuPct, GpuPct;             // uso em %; -1: sem leitura
+        public short RamPct;                     // memória RAM em uso, %; -1: sem leitura
+        public short RamGb10, VirtGb10, VirtLimGb10; // RAM usada, memória virtual comprometida e limite, em décimos de GB; -1: sem leitura
+        public double RamGb { get { return RamGb10 < 0 ? -1 : RamGb10 / 10.0; } }
+        public double VirtGb { get { return VirtGb10 < 0 ? -1 : VirtGb10 / 10.0; } }
+        public double VirtLimGb { get { return VirtLimGb10 < 0 ? -1 : VirtLimGb10 / 10.0; } }
         public double CpuWatts { get { return CpuW10 < 0 ? -1 : CpuW10 / 10.0; } }
         public double GpuWatts { get { return GpuW10 < 0 ? -1 : GpuW10 / 10.0; } }
     }
@@ -24,7 +29,9 @@ namespace FanAggressor {
         const int KeepFilesDays = 30;
         const string OldHeader = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo";
         const string Header14 = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo;cpu_mhz;gpu_mhz;cpu_w;gpu_w";
-        const string Header = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo;cpu_mhz;gpu_mhz;cpu_w;gpu_w;cpu_uso;gpu_uso";
+        const string Header16 = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo;cpu_mhz;gpu_mhz;cpu_w;gpu_w;cpu_uso;gpu_uso";
+        const string Header17 = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo;cpu_mhz;gpu_mhz;cpu_w;gpu_w;cpu_uso;gpu_uso;ram_uso";
+        const string Header = "hora;cpu_c;gpu_c;cpu_rpm;gpu_rpm;modo;cpu_mhz;gpu_mhz;cpu_w;gpu_w;cpu_uso;gpu_uso;ram_uso;ram_gb;virtual_gb;virtual_limite_gb";
         readonly object sync = new object();
         readonly List<Sample> samples = new List<Sample>();
         readonly string folder;
@@ -33,6 +40,8 @@ namespace FanAggressor {
         public bool Loaded { get; private set; }
 
         public History(string folder) { this.folder = folder; }
+        // Intervalo para gravar no disco, em segundos. 0: cada leitura é gravada e confirmada na hora.
+        public volatile int FlushSeconds;
         public string Folder { get { return folder; } }
 
         public static string ModeName(int mode) {
@@ -90,7 +99,8 @@ namespace FanAggressor {
                 Mode = (byte)mode,
                 CpuMhz = Clip(t.CpuMhz), GpuMhz = r.GpuOff ? (short)-1 : Clip(t.GpuMhz),
                 CpuW10 = t.CpuWatts < 0 ? (short)-1 : Clip(t.CpuWatts * 10), GpuW10 = r.GpuOff || t.GpuWatts < 0 ? (short)-1 : Clip(t.GpuWatts * 10),
-                CpuPct = Clip(t.CpuPct), GpuPct = r.GpuOff ? (short)-1 : Clip(t.GpuPct)
+                CpuPct = Clip(t.CpuPct), GpuPct = r.GpuOff ? (short)-1 : Clip(t.GpuPct), RamPct = Clip(t.RamPct),
+                RamGb10 = t.RamUsedGb < 0 ? (short)-1 : Clip(t.RamUsedGb * 10), VirtGb10 = t.VirtUsedGb < 0 ? (short)-1 : Clip(t.VirtUsedGb * 10), VirtLimGb10 = t.VirtTotalGb < 0 ? (short)-1 : Clip(t.VirtTotalGb * 10)
             };
             lock (sync) {
                 samples.Add(s);
@@ -119,7 +129,14 @@ namespace FanAggressor {
                     lastFlush = DateTime.Now;
                 }
                 writer.WriteLine(Format(s));
-                if ((DateTime.Now - lastFlush).TotalSeconds >= 30) { writer.Flush(); lastFlush = DateTime.Now; }
+                // Grava e confirma no disco (sem ficar no cache do Windows), para o registro chegar
+                // até os últimos segundos se o Windows travar ou reiniciar sozinho.
+                if (FlushSeconds <= 0 || (DateTime.Now - lastFlush).TotalSeconds >= FlushSeconds) {
+                    writer.Flush();
+                    var fs2 = writer.BaseStream as FileStream;
+                    if (fs2 != null) fs2.Flush(true);
+                    lastFlush = DateTime.Now;
+                }
             } catch (Exception e) {
                 Program.Log("Histórico: " + e.Message);
                 try { if (writer != null) writer.Dispose(); } catch {}
@@ -133,7 +150,7 @@ namespace FanAggressor {
                 if (!File.Exists(path)) return;
                 string[] lines = File.ReadAllLines(path, Encoding.UTF8);
                 string first = lines.Length == 0 ? null : lines[0].TrimStart('\uFEFF');
-                if (first != OldHeader && first != Header14) return;
+                if (first != OldHeader && first != Header14 && first != Header16 && first != Header17) return;
                 lines[0] = Header;
                 File.WriteAllLines(path, lines, new UTF8Encoding(true));
             } catch (Exception e) { Program.Log("Histórico: " + e.Message); }
@@ -176,7 +193,9 @@ namespace FanAggressor {
             return s.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + ";" + s.Cpu + ";" + (s.Gpu > 0 ? s.Gpu.ToString(CultureInfo.InvariantCulture) : "") + ";" + s.CpuRpm + ";" + s.GpuRpm + ";" + ModeName(s.Mode)
                 + ";" + (s.CpuMhz >= 0 ? s.CpuMhz.ToString(CultureInfo.InvariantCulture) : "") + ";" + (s.GpuMhz >= 0 ? s.GpuMhz.ToString(CultureInfo.InvariantCulture) : "")
                 + ";" + (s.CpuW10 >= 0 ? s.CpuWatts.ToString("0.0", pt) : "") + ";" + (s.GpuW10 >= 0 ? s.GpuWatts.ToString("0.0", pt) : "")
-                + ";" + (s.CpuPct >= 0 ? s.CpuPct.ToString(CultureInfo.InvariantCulture) : "") + ";" + (s.GpuPct >= 0 ? s.GpuPct.ToString(CultureInfo.InvariantCulture) : "");
+                + ";" + (s.CpuPct >= 0 ? s.CpuPct.ToString(CultureInfo.InvariantCulture) : "") + ";" + (s.GpuPct >= 0 ? s.GpuPct.ToString(CultureInfo.InvariantCulture) : "")
+                + ";" + (s.RamPct >= 0 ? s.RamPct.ToString(CultureInfo.InvariantCulture) : "")
+                + ";" + (s.RamGb10 >= 0 ? s.RamGb.ToString("0.0", pt) : "") + ";" + (s.VirtGb10 >= 0 ? s.VirtGb.ToString("0.0", pt) : "") + ";" + (s.VirtLimGb10 >= 0 ? s.VirtLimGb.ToString("0.0", pt) : "");
         }
 
         public static bool TryParse(string line, out Sample s) {
@@ -192,7 +211,7 @@ namespace FanAggressor {
             int mode = -1;
             for (int m = 0; m <= 5; m++) if (ModeName(m) == f[5]) { mode = m; break; }
             if (mode < 0) return false;
-            s = new Sample { Time = t, Cpu = cpu, Gpu = gpu, CpuRpm = cpuRpm, GpuRpm = gpuRpm, Mode = (byte)mode, CpuMhz = -1, GpuMhz = -1, CpuW10 = -1, GpuW10 = -1, CpuPct = -1, GpuPct = -1 };
+            s = new Sample { Time = t, Cpu = cpu, Gpu = gpu, CpuRpm = cpuRpm, GpuRpm = gpuRpm, Mode = (byte)mode, CpuMhz = -1, GpuMhz = -1, CpuW10 = -1, GpuW10 = -1, CpuPct = -1, GpuPct = -1, RamPct = -1, RamGb10 = -1, VirtGb10 = -1, VirtLimGb10 = -1 };
             if (f.Length >= 10) {   // colunas novas (clock e potência); arquivos antigos têm só 6
                 var pt = CultureInfo.GetCultureInfo("pt-BR");
                 short v; double w;
@@ -205,6 +224,17 @@ namespace FanAggressor {
                 short v;
                 if (short.TryParse(f[10], NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) s.CpuPct = v;
                 if (short.TryParse(f[11], NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) s.GpuPct = v;
+            }
+            if (f.Length >= 13) {   // memória RAM (versão 1.4.3 em diante)
+                short v;
+                if (short.TryParse(f[12], NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) s.RamPct = v;
+            }
+            if (f.Length >= 16) {   // RAM e memória virtual em GB (versão 1.4.3 em diante)
+                var pt = CultureInfo.GetCultureInfo("pt-BR");
+                double g;
+                if (double.TryParse(f[13], NumberStyles.Float, pt, out g)) s.RamGb10 = (short)Math.Round(g * 10);
+                if (double.TryParse(f[14], NumberStyles.Float, pt, out g)) s.VirtGb10 = (short)Math.Round(g * 10);
+                if (double.TryParse(f[15], NumberStyles.Float, pt, out g)) s.VirtLimGb10 = (short)Math.Round(g * 10);
             }
             return true;
         }

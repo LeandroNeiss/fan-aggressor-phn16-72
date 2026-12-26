@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -25,6 +26,7 @@ namespace FanAggressor {
         readonly ManualResetEvent wake = new ManualResetEvent(false);
         Thread worker;
         Telemetry telemetry;
+        Label ramLabel;
         Label cpuDetail, gpuDetail;
         CheckBox autostartBox;
         bool autostartUpdating, startupApply;
@@ -73,8 +75,10 @@ namespace FanAggressor {
             foreach (int h in heights) root.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
             Controls.Add(root);
             var title = new Panel { Dock = DockStyle.Fill };
-            title.Controls.Add(Label("FAN AGGRESSOR", 0, 0, 600, 34, 22, Ink));
-            title.Controls.Add(Label("Windows 11  /  Acer Predator PHN16-72" + (demo ? "  /  DADOS SIMULADOS" : ""), 1, 39, 760, 24, 10, Muted)); root.Controls.Add(title);
+            title.Controls.Add(Label("FAN AGGRESSOR", 0, 0, 420, 34, 22, Ink));
+            title.Controls.Add(Label("Windows 11  /  Acer Predator PHN16-72" + (demo ? "  /  DADOS SIMULADOS" : ""), 1, 39, 620, 24, 10, Muted));
+            ramLabel = Label("RAM   — / — GB\nVIRTUAL   — / — GB", 400, 0, 437, 60, 11, Ink);
+            ramLabel.TextAlign = ContentAlignment.TopRight; title.Controls.Add(ramLabel); root.Controls.Add(title);
             trayMenu = new ContextMenuStrip();
             trayMenu.Items.Add("Abrir Fan Aggressor", null, delegate { RestoreFromTray(); });
             trayMenu.Items.Add(new ToolStripSeparator());
@@ -485,6 +489,12 @@ namespace FanAggressor {
                     cpuRead.ForeColor = !stale && reading.CpuTemp >= 90 ? Color.Orange : Ink;
                     var t = telemetry.Latest;
                     cpuDetail.Text = stale ? "" : Detail(t.CpuPct, t.CpuMhz, t.CpuWatts);
+                    var ptc = CultureInfo.GetCultureInfo("pt-BR");
+                    string ramText = t.RamTotalGb > 0 ? string.Format(ptc, "RAM   {0:0.0} / {1:0.0} GB  ({2} %)", t.RamUsedGb, t.RamTotalGb, t.RamPct) : "RAM   — / — GB";
+                    string virtText = t.VirtTotalGb > 0 ? string.Format(ptc, "VIRTUAL   {0:0.0} / {1:0.0} GB  ({2:0} %)", t.VirtUsedGb, t.VirtTotalGb, 100 * t.VirtUsedGb / t.VirtTotalGb) : "VIRTUAL   — / — GB";
+                    ramLabel.Text = ramText + "\n" + virtText;
+                    bool memWarn = t.RamPct >= 90 || (t.VirtTotalGb > 0 && t.VirtUsedGb >= 0.9 * t.VirtTotalGb);
+                    ramLabel.ForeColor = memWarn ? Color.FromArgb(255, 176, 32) : Ink;
                     gpuDetail.Text = stale ? "" : reading.GpuOff ? "Desligada (economia de energia)" : Detail(t.GpuPct, t.GpuMhz, t.GpuWatts);
                 }
                 state.Text = status; state.ForeColor = failed || notice != null ? Color.Salmon : Accent;

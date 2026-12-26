@@ -12,6 +12,9 @@ namespace FanAggressor {
         public int CpuMhz = -1, GpuMhz = -1;
         public int CpuPct = -1, GpuPct = -1;     // uso em %
         public double CpuWatts = -1, GpuWatts = -1;
+        public double RamUsedGb = -1, RamTotalGb = -1;   // memória RAM em uso e total
+        public int RamPct = -1;
+        public double VirtUsedGb = -1, VirtTotalGb = -1; // memória virtual comprometida e limite (RAM + arquivo de paginação)
         public TelemetrySnapshot Copy() { return (TelemetrySnapshot)MemberwiseClone(); }
     }
 
@@ -56,7 +59,7 @@ namespace FanAggressor {
             double t = (DateTime.Now - started).TotalSeconds;
             bool on = gpuOn();
             return new TelemetrySnapshot {
-                CpuMhz = (int)(2400 + 1400 * Math.Abs(Math.Sin(t / 30))), CpuWatts = 25 + 40 * Math.Abs(Math.Sin(t / 30)), CpuPct = (int)(10 + 80 * Math.Abs(Math.Sin(t / 30))),
+                CpuMhz = (int)(2400 + 1400 * Math.Abs(Math.Sin(t / 30))), CpuWatts = 25 + 40 * Math.Abs(Math.Sin(t / 30)), CpuPct = (int)(10 + 80 * Math.Abs(Math.Sin(t / 30))), RamTotalGb = 31.7, RamUsedGb = 14 + 6 * Math.Abs(Math.Sin(t / 60)), RamPct = (int)(100 * (14 + 6 * Math.Abs(Math.Sin(t / 60))) / 31.7), VirtTotalGb = 47.7, VirtUsedGb = 20 + 22 * Math.Abs(Math.Sin(t / 90)),
                 GpuPct = on ? (int)(5 + 90 * Math.Abs(Math.Sin(t / 45))) : -1,
                 GpuMhz = on ? (int)(900 + 1200 * Math.Abs(Math.Sin(t / 45))) : -1, GpuWatts = on ? 8 + 60 * Math.Abs(Math.Sin(t / 45)) : -1
             };
@@ -69,6 +72,7 @@ namespace FanAggressor {
                 double pct = cpuPerf.NextValue();
                 if (pct > 0 && baseMhz > 0) s.CpuMhz = (int)Math.Round(pct * baseMhz / 100.0);
             } catch (Exception e) { if (!cpuClockFailed) Program.Log("Clock da CPU indisponível: " + e.Message); cpuClockFailed = true; cpuPerf = null; }
+            ReadRam(s);
             if (cpuUse != null) try {
                 double use = cpuUse.NextValue();
                 s.CpuPct = (int)Math.Round(Math.Max(0, Math.Min(100, use)));
@@ -131,6 +135,24 @@ namespace FanAggressor {
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetClockInfo(IntPtr device, int clockType, out uint mhz);
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint milliwatts);
         [StructLayout(LayoutKind.Sequential)] struct NvmlUtilization { public uint Gpu, Memory; }
+        [StructLayout(LayoutKind.Sequential)] class MemoryStatusEx {
+            public uint Length = (uint)Marshal.SizeOf(typeof(MemoryStatusEx)), MemoryLoad;
+            public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatusEx status);
+        static void ReadRam(TelemetrySnapshot s) {
+            try {
+                var m = new MemoryStatusEx();
+                if (!GlobalMemoryStatusEx(m) || m.TotalPhys == 0) return;
+                s.RamTotalGb = m.TotalPhys / 1073741824.0;
+                s.RamUsedGb = (m.TotalPhys - m.AvailPhys) / 1073741824.0;
+                s.RamPct = (int)Math.Round(100.0 * (m.TotalPhys - m.AvailPhys) / m.TotalPhys);
+                if (m.TotalPageFile > 0) {   // "confirmada" do Gerenciador de Tarefas: em uso / limite
+                    s.VirtTotalGb = m.TotalPageFile / 1073741824.0;
+                    s.VirtUsedGb = (m.TotalPageFile - m.AvailPageFile) / 1073741824.0;
+                }
+            } catch { }
+        }
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out NvmlUtilization utilization);
         const int NvmlClockGraphics = 0;
         bool nvmlChecked, nvmlAvailable;

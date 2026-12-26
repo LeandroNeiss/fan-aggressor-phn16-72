@@ -123,12 +123,12 @@ namespace FanAggressor {
                 Check(conflict, "external repeated change is still detected");
             });
             test("History CSV keeps clocks and power; old 6-column files still load", delegate {
-                var a = new Sample { Time = new DateTime(2026, 12, 24, 2, 10, 5), Cpu = 70, Gpu = 44, CpuRpm = 5200, GpuRpm = 4700, Mode = 5, CpuMhz = 2157, GpuMhz = 1095, CpuW10 = 543, GpuW10 = 71, CpuPct = 37, GpuPct = 88 };
+                var a = new Sample { Time = new DateTime(2026, 12, 24, 2, 10, 5), Cpu = 70, Gpu = 44, CpuRpm = 5200, GpuRpm = 4700, Mode = 5, CpuMhz = 2157, GpuMhz = 1095, CpuW10 = 543, GpuW10 = 71, CpuPct = 37, GpuPct = 88, RamPct = 46, RamGb10 = 146, VirtGb10 = 450, VirtLimGb10 = 477 };
                 Sample b;
-                Check(History.TryParse(History.Format(a), out b) && b.CpuMhz == 2157 && b.GpuMhz == 1095 && b.CpuW10 == 543 && b.GpuW10 == 71 && b.CpuPct == 37 && b.GpuPct == 88 && b.Gpu == 44 && b.Mode == 5, "roundtrip with telemetry");
-                Check(History.TryParse("2026-12-24 02:10:05;70;44;5200;4700;Curva;2157;1095;54,3;7,1", out b) && b.CpuMhz == 2157 && b.CpuPct == -1 && b.GpuPct == -1, "1.4.1 format");
-                Check(History.Format(a).EndsWith(";2157;1095;54,3;7,1;37;88"), "pt-BR decimal comma for Excel: " + History.Format(a));
-                var off = new Sample { Time = a.Time, Cpu = 60, Gpu = 0, CpuRpm = 4000, GpuRpm = 2200, Mode = 1, CpuMhz = 3100, GpuMhz = -1, CpuW10 = 300, GpuW10 = -1, CpuPct = 12, GpuPct = -1 };
+                Check(History.TryParse(History.Format(a), out b) && b.CpuMhz == 2157 && b.GpuMhz == 1095 && b.CpuW10 == 543 && b.GpuW10 == 71 && b.CpuPct == 37 && b.GpuPct == 88 && b.RamPct == 46 && b.RamGb10 == 146 && b.VirtGb10 == 450 && b.VirtLimGb10 == 477 && b.Gpu == 44 && b.Mode == 5, "roundtrip with telemetry");
+                Check(History.TryParse("2026-12-24 02:10:05;70;44;5200;4700;Curva;2157;1095;54,3;7,1", out b) && b.CpuMhz == 2157 && b.CpuPct == -1 && b.GpuPct == -1 && b.VirtGb10 == -1, "1.4.1 format");
+                Check(History.Format(a).EndsWith(";2157;1095;54,3;7,1;37;88;46;14,6;45,0;47,7"), "pt-BR decimal comma for Excel: " + History.Format(a));
+                var off = new Sample { Time = a.Time, Cpu = 60, Gpu = 0, CpuRpm = 4000, GpuRpm = 2200, Mode = 1, CpuMhz = 3100, GpuMhz = -1, CpuW10 = 300, GpuW10 = -1, CpuPct = 12, GpuPct = -1, RamPct = -1, RamGb10 = -1, VirtGb10 = -1, VirtLimGb10 = -1 };
                 Check(History.TryParse(History.Format(off), out b) && b.Gpu == 0 && b.GpuMhz == -1 && b.GpuW10 == -1 && b.CpuW10 == 300 && b.CpuPct == 12 && b.GpuPct == -1, "GPU off keeps blanks");
                 Check(History.TryParse("2026-12-21 14:29:36;68;52;3150;2800;Curva", out b) && b.Cpu == 68 && b.CpuMhz == -1 && b.CpuW10 == -1 && b.Mode == 5, "old format");
                 var st = ModeStats.Compute(new[] { a, off });
